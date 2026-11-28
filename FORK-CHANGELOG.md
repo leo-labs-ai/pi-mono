@@ -6,6 +6,12 @@ Release numbers track the fork's GitHub Packages releases, versioned in lockstep
 
 ## [Unreleased]
 
+### Upstream sync 1.7.0
+
+- Merge upstream Pi v1.7.0 (fb0fe8235) from the shared v1.5.2 base (b4afdddf4). Preserve fork package names, build gates, install locks, and gateway compatibility flags.
+- Keep compaction checkpoints authoritative when restoring tools. Adopt upstream's fix for extensions that hide their own loader without dropping pending MCP tools on resume or reload.
+- Adopt upstream's leading Codex developer prompt and stable initial reasoning effort so later thinking changes can reuse the cached prompt. Use upstream's stream decoder while retaining the fork's retry for a truncated Anthropic frame.
+
 ### Release versioning
 
 - **Changesets no longer bumps the vendored `@earendil-works/chord`.** Chord depends on `@leo-labs-ai/pi-telemetry`, so `changeset version` bumped it as a dependent and rewrote its pins in `pi-durable`, `pi-env` and `apps/p2`, which failed the changelog gate on the version PR and would have tried to publish an upstream package. `.changeset/config.json` now sets `bumpVersionsWithWorkspaceProtocolOnly` (no fork pin uses `workspace:`, so Changesets bumps only packages with a changeset or in the fixed group) and adds `@leo-labs-ai/pi-env` to the fixed group so it stays in lockstep. `scripts/sync-versions.js`, run by `version-packages`, rewrites the internal `@leo-labs-ai/*` pins. Vendored packages keep their upstream versions.

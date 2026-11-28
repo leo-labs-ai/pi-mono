@@ -109,10 +109,10 @@ describe("openai-codex-responses mid-conversation effort", () => {
 		const efforts: Effort[] = ["xhigh", "xhigh", "high", "high", "xhigh"];
 		const { payloads, replies } = await conversation(gpt6(), efforts);
 
-		expect(payloads.map((payload) => payload.reasoning?.effort)).toEqual(Array(efforts.length).fill("medium"));
+		expect(payloads.map((payload) => payload.reasoning?.effort)).toEqual(Array(efforts.length).fill(efforts[0]));
 		expect(replies.map((reply) => reply.providerThinkingLevel)).toEqual(efforts);
-		// One update precedes each earlier reply, and one carries the effort for the reply being generated.
-		expect(payloads.map(updates)).toEqual(efforts.map((_, index) => efforts.slice(0, index + 1)));
+		// The request carries the initial effort; only later changes add input items.
+		expect(payloads.map(updates)).toEqual([[], [], ["high"], ["high"], ["high", "xhigh"]]);
 		expectStablePrefixes(payloads);
 		const last = payloads[2].input.at(-1);
 		expect(last?.type).toBe("configuration_update");
@@ -215,7 +215,7 @@ describe("openai-codex-responses WebSocket continuation", () => {
 			context.messages.push(reply);
 		}
 
-		expect(sent.map((body) => body.reasoning?.effort)).toEqual(["medium", "medium"]);
+		expect(sent.map((body) => body.reasoning?.effort)).toEqual(["xhigh", "xhigh"]);
 		expect(sent[1].previous_response_id).toBe("resp_1");
 		expect(sent[1].input.map((item) => item.type ?? item.role)).toEqual(["user", "configuration_update"]);
 		expect(updates(sent[1])).toEqual(["high"]);
