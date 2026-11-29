@@ -21,7 +21,7 @@ describe("SseDecoder", () => {
 						data: '{"a":\n "é"}',
 						raw: [": keepalive", "event: delta", 'data: {"a":', 'data:  "é"}'],
 					},
-					{ event: null, data: "tail", raw: ["data: tail"] },
+					{ event: null, data: "tail", raw: ["data: tail"], unfinished: true },
 				]);
 			}
 		}

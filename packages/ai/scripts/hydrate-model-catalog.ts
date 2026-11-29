@@ -3,6 +3,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { KIMI_K3_COST } from "../catalog/families/kimi.ts";
 import {
 	createModelDataManifest,
 	groupProviderModelData,
@@ -60,7 +61,12 @@ export function hydrateModelCatalog(
 				console.warn(`Skipped model: ${skipped.message}`);
 				continue;
 			}
-			entries.push(model);
+			// Published upstream snapshots bypass the fork's Kimi K3 pricing override in the catalog generator.
+			const usesKimiK3Cost =
+				model.type === "chat" &&
+				(((provider === "moonshotai" || provider === "moonshotai-cn") && model.id === "kimi-k3") ||
+					(provider === "kimi-coding" && (model.id === "k3" || model.id === "k3-256k")));
+			entries.push(usesKimiK3Cost ? { ...model, cost: KIMI_K3_COST } : model);
 		}
 		const grouped = groupProviderModelData(provider, entries);
 		structure[provider] = grouped.structure;
