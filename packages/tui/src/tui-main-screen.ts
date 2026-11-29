@@ -712,8 +712,12 @@ export class TuiMainScreen extends TuiBase implements TUI {
 			),
 			"",
 		].join("\n");
-		fs.mkdirSync(path.dirname(crashLogPath), { recursive: true });
-		fs.writeFileSync(crashLogPath, crashData);
+		try {
+			fs.mkdirSync(path.dirname(crashLogPath), { recursive: true });
+			fs.writeFileSync(crashLogPath, crashData);
+		} catch {
+			// A failed diagnostic write must not prevent the line from rendering.
+		}
 	}
 
 	private clampOverwideTextLine(newLines: string[], lineIndex: number, width: number, line: string): string {
