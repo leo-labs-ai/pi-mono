@@ -1,43 +1,67 @@
 import { tmpdir } from "node:os";
-import { describe, expect, it } from "vitest";
+import { PassThrough } from "node:stream";
+import { ChildProcess, spawn } from "child_process";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createBashTool } from "../../../src/core/tools/bash.ts";
 
-/**
- * Regression test for https://github.com/earendil-works/pi/issues/11613
- *
- * The bash tool waits for stdout/stderr to close, not only for the shell to exit (#5303). A background
- * process that inherited those pipes and keeps writing keeps the tool waiting after the shell exited.
- * When the timeout then hit, the tool reported only "Command timed out", so the shell's real exit code
- * and the fact that it had already finished were lost. The tool now reports both.
- *
- * Unix only: on Windows the deadline cannot kill background processes once the shell pid is gone, so the
- * tool keeps waiting until their output pauses; this test would hang there.
- */
+vi.mock("child_process", { spy: true });
+
+// #11613: a real subprocess can miss an entire stdio idle window when the runner is busy.
+// Use virtual time to keep the pipe active until the command deadline, as in #5303.
 describe.skipIf(process.platform === "win32")("issue #11613 bash timeout after the shell exited", () => {
 	const bashTool = createBashTool(tmpdir());
 
-	async function runExpectingTimeout(command: string, timeout: number): Promise<string> {
-		const error = await bashTool.execute("test-11613", { command, timeout }).then(
-			() => undefined,
-			(err: unknown) => err,
-		);
-		expect(error).toBeInstanceOf(Error);
-		return (error as Error).message;
+	afterEach(() => {
+		vi.mocked(spawn).mockReset();
+		vi.restoreAllMocks();
+		vi.useRealTimers();
+	});
+
+	async function startShell(timeout: number) {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		const child = Object.assign(new ChildProcess(), {
+			pid: 1234,
+			stdout: new PassThrough(),
+			stderr: new PassThrough(),
+		});
+		const kill = vi.spyOn(process, "kill").mockReturnValue(true);
+		const spawned = Promise.withResolvers<void>();
+		vi.mocked(spawn).mockImplementationOnce(() => {
+			spawned.resolve();
+			return child;
+		});
+		const result = bashTool.execute("test-11613", { command: "fixture", timeout });
+		await spawned.promise;
+		return { child, kill, result };
 	}
 
 	it("reports the shell's exit code when background processes kept writing until the timeout", async () => {
-		const message = await runExpectingTimeout(
-			"(while true; do echo tick; sleep 0.02; done) & sleep 0.2; echo boom >&2; exit 3",
-			1,
-		);
-		expect(message).toContain("boom");
-		expect(message).toMatch(
-			/Command timed out after 1 seconds\. The shell exited with code 3 after 0\.\d seconds, but background processes it started kept writing output until the timeout\. Earlier steps may have completed\.$/,
+		const { child, kill, result } = await startShell(1);
+		await vi.advanceTimersByTimeAsync(200);
+		child.stderr.write("boom\n");
+		child.emit("exit", 3, null);
+		for (let elapsed = 200; elapsed < 1000; elapsed += 50) {
+			child.stdout.write("tick\n");
+			await vi.advanceTimersByTimeAsync(50);
+		}
+		expect(kill).toHaveBeenCalledWith(-child.pid, "SIGKILL");
+		child.emit("close", 3, null);
+
+		await expect(result).rejects.toThrow(
+			/boom[\s\S]*Command timed out after 1 seconds\. The shell exited with code 3 after 0\.2 seconds, but background processes it started kept writing output until the timeout\. Earlier steps may have completed\.$/,
 		);
 	});
 
 	it("keeps partial output and warns about completed steps while the shell was still running", async () => {
-		const message = await runExpectingTimeout("echo started && sleep 30", 0.3);
-		expect(message).toMatch(/started\s+Command timed out after 0\.3 seconds\. Earlier steps may have completed\.$/);
+		const { child, kill, result } = await startShell(0.3);
+		child.stdout.write("started\n");
+		await vi.advanceTimersByTimeAsync(300);
+		expect(kill).toHaveBeenCalledWith(-child.pid, "SIGKILL");
+		child.emit("exit", null, "SIGKILL");
+		child.emit("close", null, "SIGKILL");
+
+		await expect(result).rejects.toThrow(
+			/started\s+Command timed out after 0\.3 seconds\. Earlier steps may have completed\.$/,
+		);
 	});
 });
