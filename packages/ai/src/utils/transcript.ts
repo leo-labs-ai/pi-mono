@@ -59,7 +59,13 @@ export function getCurrentTools(messages: TranscriptMessages): Tool[] {
 	const tools = new Map<string, Tool>();
 	for (const message of messages) {
 		if (!isSystemMessage(message)) continue;
-		for (const tool of message.toolsRemoved ?? []) tools.delete(tool.name);
+		if (message.toolsRemoved?.length) {
+			// Leave same-message replacements in the map so set() updates them in place.
+			const addedNames = message.toolsAdded && new Set(message.toolsAdded.map((tool) => tool.name));
+			for (const tool of message.toolsRemoved) {
+				if (!addedNames?.has(tool.name)) tools.delete(tool.name);
+			}
+		}
 		for (const tool of message.toolsAdded ?? []) tools.set(tool.name, tool);
 	}
 	return [...tools.values()];

@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest";
 import { getModel, streamSimple } from "../src/compat.ts";
 import { fauxAssistantMessage, fauxToolCall } from "../src/providers/faux.ts";
 import type { Api, AssistantMessage, Context, Message, Model, SystemMessage, Tool } from "../src/types.ts";
-import { resolveTranscriptTools } from "../src/utils/transcript.ts";
+import { getCurrentTools, resolveTranscriptTools } from "../src/utils/transcript.ts";
 
 class PayloadCaptured extends Error {}
 
@@ -150,6 +150,32 @@ interface AnthropicPayload {
 }
 
 describe("transcript system messages", () => {
+	// #617
+	test("keeps tool order on a same-message replacement", () => {
+		const replacement = {
+			...baseTool,
+			description: "updated base tool",
+			parameters: Type.Object({ text: Type.String() }),
+		};
+		const unchangedTool = tool("unchanged_tool");
+		const anotherNewTool = tool("another_new_tool");
+		const messages: SystemMessage[] = [
+			{ role: "system", content: "", toolsAdded: [baseTool, dropTool, unchangedTool], timestamp: 0 },
+			{
+				role: "system",
+				content: "",
+				toolsRemoved: [{ name: baseTool.name }, { name: dropTool.name }],
+				toolsAdded: [lateTool, replacement, anotherNewTool],
+				timestamp: 1,
+			},
+		];
+
+		expect(getCurrentTools(messages)).toEqual([replacement, unchangedTool, lateTool, anotherNewTool]);
+
+		messages.push({ role: "system", content: "", toolsAdded: [dropTool], timestamp: 2 });
+		expect(getCurrentTools(messages)).toEqual([replacement, unchangedTool, lateTool, anotherNewTool, dropTool]);
+	});
+
 	test("sends Anthropic updates and tool changes in native system messages", async () => {
 		const payload = await capturePayload<AnthropicPayload>(anthropicNativeModel, context);
 
