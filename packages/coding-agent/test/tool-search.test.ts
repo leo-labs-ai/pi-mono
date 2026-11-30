@@ -96,7 +96,9 @@ describe("Bm25Ranker", () => {
 		expect(ranker.rank("+the search", [slack], 8)).toEqual([]);
 		expect(ranker.rank("+ search", [slack], 8)).toEqual([]);
 		const neutralName = createToolSearchDocument(tool("mcp__x__run", "Search Slack messages."));
-		expect(new Bm25Ranker({ genericShare: 0, genericMinDocuments: 1 }).rank("+slack", [neutralName], 8)).toHaveLength(1);
+		expect(new Bm25Ranker({ genericShare: 0, genericMinDocuments: 1 }).rank("+slack", [neutralName], 8)).toHaveLength(
+			1,
+		);
 	});
 
 	it("includes the namespace in the search text", () => {
