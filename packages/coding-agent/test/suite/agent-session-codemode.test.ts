@@ -849,6 +849,24 @@ describe("codemode options and store", () => {
 		expect(storeEntries(harness).at(-1)).toEqual({ set: {}, delete: ["count"] });
 	});
 
+	// leo-labs-ai/pi-mono#692: the 5th large store() in a session threw "store is full" and the script lost its output.
+	it("keeps the script's output and other writes when a store() write does not fit", async () => {
+		const harness = await setup();
+		for (let i = 1; i <= 4; i++) {
+			expect((await run(harness, `store("k${i}", "x".repeat(250000));`)).isError).toBe(false);
+		}
+		const result = await run(
+			harness,
+			'const saved = store("k5", "x".repeat(250000));\nstore("note", "small");\ntext("kept");\nreturn saved;',
+		);
+		expect(result.isError).toBe(false);
+		const text = resultText(result);
+		expect(text).toContain("kept");
+		expect(text).toContain('store("k5") was not saved: the store is full.');
+		expect(text).toContain('Largest keys: "k1" (250004)');
+		expect(storeEntries(harness).at(-1)).toEqual({ set: { note: "small" }, delete: [] });
+	});
+
 	it("appends nothing for failed scripts or scripts without writes", async () => {
 		const harness = await setup();
 		expect((await run(harness, 'store("count", 5);\nthrow new Error("boom");')).isError).toBe(true);

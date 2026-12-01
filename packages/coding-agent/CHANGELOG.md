@@ -9,6 +9,7 @@ This package's release notes are split:
 
 ## Unreleased
 
+- Fix: a codemode `store()` write over the size limits, such as "store is full" after earlier scripts filled the store, no longer fails the whole script and loses its tool results and output. The write is skipped, `store()` returns `false`, and a warning names the key, its size, the space used, and the largest stored keys. Docs and the tool description now say the store lasts for the session branch until keys are deleted, and steer scripts away from storing raw tool output ([#692](https://github.com/leo-labs-ai/pi-mono/issues/692)).
 - Fix: quitting fullscreen mode turns mouse reporting off before draining input. Before, pointer motion reports sent during the exit drain could leak into the parent shell as escape text ([#656](https://github.com/leo-labs-ai/pi-mono/issues/656)).
 - Fix: in fullscreen mode, Cmd+C copies the active selection in terminals that forward it as `super+c` (Rex, Kitty protocol). Fullscreen mouse tracking owns the selection, so the terminal had nothing to copy. The new `tui.altScreen.copy` binding defaults to `super+c` ([#656](https://github.com/leo-labs-ai/pi-mono/issues/656)).
 - Fix: compaction checkpoints include the live tool declarations, even before their activation delta is written to the transcript. Legacy compactions without a checkpoint recover one from the preceding session projection, so later tool deltas retain a valid starting state after reload.
