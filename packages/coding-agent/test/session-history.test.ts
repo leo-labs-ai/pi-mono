@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { getDefaultSessionDir, SessionManager } from "../src/core/session-manager.ts";
 
-const cli = fileURLToPath(new URL("../src/experimental/cli.ts", import.meta.url));
+const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 const resolver = new URL("../src/experimental/source-resolver.ts", import.meta.url).href;
 let root: string;
 let agentDir: string;
