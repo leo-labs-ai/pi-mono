@@ -105,4 +105,46 @@ describe("ToolActivityContainer", () => {
 		expect(text(container)).toContain("ALPHA-BODY");
 		expect(text(container)).toContain("BETA-BODY");
 	});
+
+	test("keyboard opens the group, expands one call, switches, and collapses", () => {
+		const { container } = createGroup();
+		text(container);
+
+		container.moveFocus(1);
+		expect(text(container)).toContain("call 1 of 2");
+		expect(text(container)).toContain("alpha.txt");
+		expect(text(container)).not.toContain("ALPHA-BODY");
+
+		container.toggleFocused();
+		expect(text(container)).toContain("ALPHA-BODY");
+		expect(text(container)).not.toContain("BETA-BODY");
+
+		container.moveFocus(1);
+		container.toggleFocused();
+		expect(text(container)).toContain("call 2 of 2");
+		expect(text(container)).toContain("BETA-BODY");
+
+		container.moveFocus(-1);
+		container.toggleFocused();
+		expect(text(container)).not.toContain("ALPHA-BODY");
+		expect(text(container)).toContain("BETA-BODY");
+
+		container.moveFocus(-1);
+		expect(text(container)).toContain("Ran 2 tools");
+		expect(text(container)).not.toContain("alpha.txt");
+	});
+
+	test("keyboard focus keys do nothing while all calls are expanded", () => {
+		const { container, setExpanded } = createGroup();
+		text(container);
+		container.moveFocus(1);
+		text(container);
+		setExpanded(true);
+		text(container);
+
+		container.toggleFocused();
+		container.moveFocus(1);
+		expect(text(container)).toContain("ALPHA-BODY");
+		expect(text(container)).toContain("BETA-BODY");
+	});
 });

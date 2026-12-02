@@ -48,6 +48,9 @@ const APP_KEYBINDINGS = {
 	},
 	"app.model.select": { defaultKeys: "ctrl+l", description: "Open model selector" },
 	"app.tools.expand": { defaultKeys: "ctrl+o", description: "Toggle tool output" },
+	"app.tools.next": { defaultKeys: "alt+j", description: "Open the newest tool group and move to its next call" },
+	"app.tools.previous": { defaultKeys: "alt+k", description: "Move to the previous call in the open tool group" },
+	"app.tools.toggleCall": { defaultKeys: "alt+o", description: "Expand or collapse the focused call in a tool group" },
 	"app.thinking.toggle": {
 		defaultKeys: "ctrl+t",
 		description: "Toggle thinking blocks",
