@@ -155,15 +155,17 @@ describe("ToolActivityContainer nested Code Mode calls", () => {
 	});
 
 	// The long argument tail only shows when the call row is opened.
-	function createRun() {
-		const pad = "x".repeat(85);
-		const calls = ["A", "B", "C"].map((name) => ({
+	const nestedCalls = (names: string[]) =>
+		names.map((name) => ({
 			id: `call/${name}`,
 			name: "read",
-			args: JSON.stringify({ path: `/tmp/${name}${pad}TAIL${name}` }),
+			args: JSON.stringify({ path: `/tmp/${name}${"x".repeat(85)}TAIL${name}` }),
 			status: "ok" as const,
 			durationMs: 5,
 		}));
+
+	function createRun(names = ["A", "B", "C"]) {
+		const calls = nestedCalls(names);
 		const tool = new ToolExecutionComponent(
 			"codemode",
 			"cm",
@@ -173,13 +175,18 @@ describe("ToolActivityContainer nested Code Mode calls", () => {
 			{ requestRender: () => {} } as unknown as TUI,
 			process.cwd(),
 		);
-		tool.updateResult({ content: [{ type: "text", text: "done" }], details: { calls }, isError: false }, false);
+		const setCalls = (list: typeof calls) =>
+			tool.updateResult(
+				{ content: [{ type: "text", text: "done" }], details: { calls: list }, isError: false },
+				false,
+			);
+		setCalls(calls);
 		const container = new ToolActivityContainer(
 			() => false,
 			() => {},
 		);
 		container.addChild(tool);
-		return container;
+		return Object.assign(container, { setCalls, nestedCalls });
 	}
 
 	test("keyboard opens one nested call, then a sibling, and collapses the first", () => {
@@ -213,5 +220,34 @@ describe("ToolActivityContainer nested Code Mode calls", () => {
 		expect(text(container)).toContain("TAILC");
 		expect(text(container)).not.toContain("TAILA");
 		expect(text(container)).not.toContain("TAILB");
+	});
+
+	test("a nested call collapses inside a run opened on its own", () => {
+		const container = createRun();
+		text(container);
+		container.moveFocus(1);
+		container.toggleFocused();
+		expect(text(container)).toContain("TAILA");
+		expect(text(container)).toContain("TAILB");
+
+		container.moveFocus(1);
+		expect(text(container)).toContain("› ✓ read");
+		container.toggleFocused();
+		expect(text(container)).not.toContain("TAILA");
+		expect(text(container)).toContain("TAILB");
+	});
+
+	test("keyboard focus stays on the same nested call when the preview shifts", () => {
+		const names = Array.from({ length: 9 }, (_, index) => String.fromCharCode(65 + index));
+		const container = createRun(names);
+		text(container);
+		// Stops: the run, then the 8 listed calls B..I; the third nested stop is D.
+		for (let step = 0; step < 4; step++) container.moveFocus(1);
+		container.setCalls(container.nestedCalls([...names, "J"]));
+		container.toggleFocused();
+		const shown = text(container);
+		expect(shown).toContain("TAILD");
+		expect(shown).not.toContain("TAILE");
+		expect(shown).not.toContain("TAILC");
 	});
 });

@@ -220,9 +220,9 @@ export class ToolExecutionComponent extends Container {
 
 	/** Opens or closes one nested call without touching its siblings. */
 	toggleNestedCall(id: string): void {
-		this.rendererState.openCalls ??= new Set<string>();
-		const open: Set<string> = this.rendererState.openCalls;
-		if (!open.delete(id)) open.add(id);
+		this.rendererState.openCalls ??= new Map<string, boolean>();
+		const open: Map<string, boolean> = this.rendererState.openCalls;
+		open.set(id, !(open.get(id) ?? this.expanded));
 		this.updateDisplay();
 		this.ui.requestRender();
 	}
@@ -236,6 +236,8 @@ export class ToolExecutionComponent extends Container {
 
 	setExpanded(expanded: boolean): void {
 		this.expanded = expanded;
+		// Expanding or collapsing the row sets every nested call again.
+		this.rendererState.openCalls?.clear();
 		this.updateDisplay();
 	}
 

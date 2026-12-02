@@ -23,8 +23,8 @@ const SCRIPT_HEADER = /^Script (completed|failed)\nWall time [\d.]+ seconds\nOut
 
 /** Renderer state of a codemode row. */
 export interface CodemodeRenderState {
-	// Nested calls opened on their own; they follow the row's expansion until toggled.
-	openCalls?: Set<string>;
+	// Nested calls toggled on their own; the rest follow the row's expansion.
+	openCalls?: Map<string, boolean>;
 	// The nested call the keyboard acts on.
 	focusedCall?: string;
 	// Ids of the nested calls the last render listed, in order; the keyboard walks these.
@@ -123,9 +123,9 @@ export const codemodeRenderers: Pick<
 			state.shownCallIds = shown.map((call) => call.id);
 			// Each row opens on its own: by click, or by the keyboard through the focused call.
 			const rows = shown.map((call) => {
-				const open = options.expanded || state.openCalls?.has(call.id) === true;
-				// Expanding every call (the global key) opens them all, so the marks only tell collapsed rows apart.
-				const mark = options.expanded
+				const open = state.openCalls?.get(call.id) ?? options.expanded;
+				// Only the interactive component supplies toggleCall, so other hosts show plain rows.
+				const mark = !state.toggleCall
 					? ""
 					: state.focusedCall === call.id
 						? theme.fg("accent", "› ")

@@ -25,7 +25,7 @@ export class ToolActivityContainer extends Container {
 	// Opened groups, keyed by their first call: it stays the first call while the group grows.
 	private readonly openRuns = new WeakSet<ToolExecutionComponent>();
 	// The row the keyboard acts on, inside an opened group: a call, or one nested call of a Code Mode run.
-	private focus: { head: ToolExecutionComponent; position: number } | undefined;
+	private focus: { head: ToolExecutionComponent; tool: ToolExecutionComponent; call?: string } | undefined;
 	// Groups as of the last render, oldest first. The keyboard acts on these.
 	private groups: ToolExecutionComponent[][] = [];
 
@@ -40,10 +40,20 @@ export class ToolActivityContainer extends Container {
 		return group.flatMap((tool) => [{ tool }, ...tool.getNestedCallIds().map((call) => ({ tool, call }))]);
 	}
 
+	/** The focused row among a group's stops. A nested call that left the preview falls back to its call. */
+	private static locate(
+		stops: { tool: ToolExecutionComponent; call?: string }[],
+		focus: NonNullable<ToolActivityContainer["focus"]>,
+	): number {
+		const exact = stops.findIndex((stop) => stop.tool === focus.tool && stop.call === focus.call);
+		return exact >= 0 ? exact : stops.findIndex((stop) => stop.tool === focus.tool && stop.call === undefined);
+	}
+
 	/** Shows the focus on the nested call row, and nowhere else. */
 	private markFocus(): void {
 		const group = this.focus && this.groups.find((candidate) => candidate[0] === this.focus?.head);
-		const stop = group && this.focus ? ToolActivityContainer.stops(group)[this.focus.position] : undefined;
+		const stops = group ? ToolActivityContainer.stops(group) : [];
+		const stop = this.focus ? stops[ToolActivityContainer.locate(stops, this.focus)] : undefined;
 		for (const tool of this.groups.flat()) tool.setFocusedNestedCall(stop?.tool === tool ? stop.call : undefined);
 	}
 
@@ -55,14 +65,17 @@ export class ToolActivityContainer extends Container {
 			const group = this.groups.at(-1);
 			if (!group) return;
 			this.openRuns.add(group[0]);
-			this.focus = { head: group[0], position: step === 1 ? 0 : ToolActivityContainer.stops(group).length - 1 };
+			const stops = ToolActivityContainer.stops(group);
+			const { tool, call } = stops[step === 1 ? 0 : stops.length - 1];
+			this.focus = { head: group[0], tool, call };
 		} else {
-			const position = this.focus.position + step;
-			if (position < 0 || position >= ToolActivityContainer.stops(focused).length) {
+			const stops = ToolActivityContainer.stops(focused);
+			const next = stops[ToolActivityContainer.locate(stops, this.focus) + step];
+			if (!next) {
 				this.openRuns.delete(this.focus.head);
 				this.focus = undefined;
 			} else {
-				this.focus = { head: this.focus.head, position };
+				this.focus = { head: this.focus.head, tool: next.tool, call: next.call };
 			}
 		}
 		this.markFocus();
@@ -73,7 +86,8 @@ export class ToolActivityContainer extends Container {
 	toggleFocused(): void {
 		if (this.isExpanded()) return;
 		const group = this.focus && this.groups.find((candidate) => candidate[0] === this.focus?.head);
-		const stop = group && this.focus ? ToolActivityContainer.stops(group)[this.focus.position] : undefined;
+		const stops = group ? ToolActivityContainer.stops(group) : [];
+		const stop = this.focus ? stops[ToolActivityContainer.locate(stops, this.focus)] : undefined;
 		if (!stop) return;
 		if (stop.call) stop.tool.toggleNestedCall(stop.call);
 		else stop.tool.setExpanded(!stop.tool.isExpanded());
@@ -132,11 +146,11 @@ export class ToolActivityContainer extends Container {
 				);
 				// An opened group lists its calls; each call then expands on its own, by click or keyboard.
 				if (open) {
+					const stops = ToolActivityContainer.stops(run.map((entry) => entry.tool));
+					const focused =
+						this.focus?.head === head ? stops[ToolActivityContainer.locate(stops, this.focus)] : undefined;
 					run.forEach(({ tool }, index) => {
-						const stop =
-							this.focus?.head === head
-								? ToolActivityContainer.stops(run.map((entry) => entry.tool))[this.focus.position]
-								: undefined;
+						const stop = focused;
 						if (stop?.tool === tool && !stop.call) {
 							visible.push(new Text(theme.fg("accent", `  › call ${index + 1} of ${run.length}`), 0, 0));
 						}
