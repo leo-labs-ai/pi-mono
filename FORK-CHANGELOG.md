@@ -6,6 +6,10 @@ Release numbers track the fork's GitHub Packages releases, versioned in lockstep
 
 ## [Unreleased]
 
+### Interactive tool summaries
+
+- Consecutive tool calls collapse into a transcript summary with counts for nested Code Mode calls. Click the summary or press `Ctrl+O` to inspect the tool output.
+
 ### Release versioning
 
 - **Changesets no longer bumps the vendored `@earendil-works/chord`.** Chord depends on `@leo-labs-ai/pi-telemetry`, so `changeset version` bumped it as a dependent and rewrote its pins in `pi-durable`, `pi-env` and `apps/p2`, which failed the changelog gate on the version PR and would have tried to publish an upstream package. `.changeset/config.json` now sets `bumpVersionsWithWorkspaceProtocolOnly` (no fork pin uses `workspace:`, so Changesets bumps only packages with a changeset or in the fixed group) and adds `@leo-labs-ai/pi-env` to the fixed group so it stays in lockstep. `scripts/sync-versions.js`, run by `version-packages`, rewrites the internal `@leo-labs-ai/*` pins. Vendored packages keep their upstream versions.

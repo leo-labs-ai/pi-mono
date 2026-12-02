@@ -21,6 +21,13 @@
       "lastSuggestedAt": "2026-11-19T14:44:20Z",
       "prUrl": "https://github.com/leo-labs-ai/pi-mono/pull/664",
       "outcome": "applied"
+    },
+    {
+      "kind": "rewrite-content-vs-code-drift",
+      "area": "packages/coding-agent/docs/usage.md",
+      "lastSuggestedAt": "2026-12-02T10:29:18Z",
+      "prUrl": "https://github.com/leo-labs-ai/pi-mono/pull/700",
+      "outcome": "applied"
     }
   ]
 }
