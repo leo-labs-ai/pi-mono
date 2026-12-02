@@ -8,7 +8,7 @@ Release numbers track the fork's GitHub Packages releases, versioned in lockstep
 
 ### Interactive tool summaries
 
-- Consecutive tool calls collapse into a transcript summary with counts for nested Code Mode calls. Click the summary to open the group and list its calls. Click one call to expand only that call; click it again to collapse it. Press `Ctrl+O` to expand every call.
+- Consecutive tool calls collapse into a transcript summary with counts for nested Code Mode calls. Click the summary to open the group and list its calls. Click one call to expand only that call; click it again to collapse it. Without a mouse (regular TUI mode), `Alt+J` opens the newest group and moves to the next call, `Alt+K` moves back, and `Alt+O` expands or collapses only the focused call (`app.tools.next`, `app.tools.previous`, `app.tools.toggleCall`). Press `Ctrl+O` to expand every call.
 
 ### Release versioning
 
