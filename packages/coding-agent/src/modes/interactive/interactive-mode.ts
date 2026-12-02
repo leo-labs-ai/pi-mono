@@ -663,7 +663,7 @@ export class InteractiveMode {
 		this.loadedResourcesContainer = new Container();
 		this.chatContainer = new ToolActivityContainer(
 			() => this.toolOutputExpanded,
-			() => this.setToolsExpanded(true),
+			() => this.ui.requestRender(),
 		);
 		this.documentContainer = new Container();
 		this.documentContainer.addChild(this.headerContainer);
