@@ -1,0 +1,47 @@
+diff --git a/packages/coding-agent/src/core/compaction/compaction.ts b/packages/coding-agent/src/core/compaction/compaction.ts
+index b1f6a6ed9..610eabd70 100644
+--- a/packages/coding-agent/src/core/compaction/compaction.ts
++++ b/packages/coding-agent/src/core/compaction/compaction.ts
+@@ -1078,7 +1078,11 @@ export function prepareCompaction(
+ 	let previousSummary: string | undefined;
+ 	let boundaryStart = 0;
+ 	if (prevCompactionIndex >= 0) {
+-		previousSummary = (projectedEntries[prevCompactionIndex].sourceEntry as CompactionEntry).summary;
++		// The continue instruction applied to the turn that was resumed then; it must not seed this summary.
++		previousSummary = (projectedEntries[prevCompactionIndex].sourceEntry as CompactionEntry).summary.replace(
++			`\n\n${SPLIT_TURN_CONTINUE_INSTRUCTION}`,
++			"",
++		);
+ 		// The canonical projection has already selected the previous compaction's retained tail.
+ 		boundaryStart = prevCompactionIndex + 1;
+ 	}
+diff --git a/packages/coding-agent/test/compaction.test.ts b/packages/coding-agent/test/compaction.test.ts
+index 69aa23d04..81d27e884 100644
+--- a/packages/coding-agent/test/compaction.test.ts
++++ b/packages/coding-agent/test/compaction.test.ts
+@@ -580,6 +580,25 @@ describe("prepareCompaction with previous compaction", () => {
+ 		expect(summarizedText).not.toContain("First summary");
+ 		expect(preparation!.previousSummary).toBe("First summary");
+ 	});
++
++	it("drops the split-turn continue instruction from the previous summary", () => {
++		const instruction =
++			"This compaction ran automatically in the middle of your turn. The task is not finished. " +
++			"Continue it now from this summary and the messages after it; do not stop to report progress.";
++		const u1 = createMessageEntry(createUserMessage("user msg 1 (summarized by compaction1)".repeat(4)));
++		const u2 = createMessageEntry(createUserMessage("user msg 2 - kept by compaction1 ".repeat(12)));
++		const a2 = createMessageEntry(createAssistantMessage("assistant msg 2 ".repeat(12)));
++		const compaction1 = createCompactionEntry(`First summary\n\n${instruction}`, u2.id);
++		const u4 = createMessageEntry(createUserMessage("user msg 4 (new after compaction1) ".repeat(12)));
++		const a4 = createMessageEntry(createAssistantMessage("assistant msg 4 ".repeat(12), createMockUsage(8000, 2000)));
++
++		const preparation = prepareCompaction([u1, u2, a2, compaction1, u4, a4], {
++			...DEFAULT_COMPACTION_SETTINGS,
++			keepRecentTokens: 100,
++		});
++
++		expect(preparation!.previousSummary).toBe("First summary");
++	});
+ });
+ 
+ // ============================================================================
