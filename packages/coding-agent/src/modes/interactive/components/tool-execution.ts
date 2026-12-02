@@ -213,6 +213,15 @@ export class ToolExecutionComponent extends Container {
 		this.updateDisplay();
 	}
 
+	getActivity(): { name: string; nested: string[]; pending: boolean; failed: boolean } | undefined {
+		if (this.hideComponent || this.getRenderShell() === "self") return undefined;
+		const calls: unknown = this.toolName === "codemode" ? this.result?.details?.calls : undefined;
+		const nested = Array.isArray(calls)
+			? calls.flatMap((call) => (typeof call?.name === "string" ? [call.name] : []))
+			: [];
+		return { name: this.toolName, nested, pending: this.isPartial, failed: this.result?.isError ?? false };
+	}
+
 	setOutputPad(outputPad: number): void {
 		this.outputPad = outputPad;
 		this.updateDisplay();
