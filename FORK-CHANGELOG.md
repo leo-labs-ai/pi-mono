@@ -9,6 +9,7 @@ Release numbers track the fork's GitHub Packages releases, versioned in lockstep
 ### Interactive tool summaries
 
 - Consecutive tool calls collapse into a transcript summary with counts for nested Code Mode calls. Click the summary to open the group and list its calls. Click one call to expand only that call; click it again to collapse it. Without a mouse (regular TUI mode), `Alt+J` opens the newest group and moves to the next call, `Alt+K` moves back, and `Alt+O` expands or collapses only the focused call (`app.tools.next`, `app.tools.previous`, `app.tools.toggleCall`). Press `Ctrl+O` to expand every call.
+- **Nested Code Mode calls open one at a time in the grouped tool view.** A Code Mode run lists its nested calls as one row each, but only the global expand key could show a call's full arguments or error, so opening one opened all. Each row now carries a ▸/▾ mark and opens on its own by click, or by the group's keyboard walk (alt+j/alt+k move through each run and then its listed calls, alt+o toggles the focused one). The record carries no nested results, so an open row shows the full arguments and error text only. Display-only. Tests: tool-activity.test.ts.
 
 ### Release versioning
 

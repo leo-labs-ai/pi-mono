@@ -1,7 +1,7 @@
 import type { TUI, TuiMouseEvent } from "@leo-labs-ai/pi-tui";
 import { beforeAll, describe, expect, test } from "vitest";
-
 import { createReadToolDefinition } from "../src/core/tools/read.ts";
+import { codemodeRenderers } from "../src/extensions/codemode/renderer.ts";
 import { ToolActivityContainer } from "../src/modes/interactive/components/tool-activity.ts";
 import { ToolExecutionComponent } from "../src/modes/interactive/components/tool-execution.ts";
 import { initTheme } from "../src/modes/interactive/theme/theme.ts";
@@ -146,5 +146,72 @@ describe("ToolActivityContainer", () => {
 		container.moveFocus(1);
 		expect(text(container)).toContain("ALPHA-BODY");
 		expect(text(container)).toContain("BETA-BODY");
+	});
+});
+
+describe("ToolActivityContainer nested Code Mode calls", () => {
+	beforeAll(() => {
+		initTheme("dark");
+	});
+
+	// The long argument tail only shows when the call row is opened.
+	function createRun() {
+		const pad = "x".repeat(85);
+		const calls = ["A", "B", "C"].map((name) => ({
+			id: `call/${name}`,
+			name: "read",
+			args: JSON.stringify({ path: `/tmp/${name}${pad}TAIL${name}` }),
+			status: "ok" as const,
+			durationMs: 5,
+		}));
+		const tool = new ToolExecutionComponent(
+			"codemode",
+			"cm",
+			{ code: "" },
+			{},
+			{ ...codemodeRenderers } as never,
+			{ requestRender: () => {} } as unknown as TUI,
+			process.cwd(),
+		);
+		tool.updateResult({ content: [{ type: "text", text: "done" }], details: { calls }, isError: false }, false);
+		const container = new ToolActivityContainer(
+			() => false,
+			() => {},
+		);
+		container.addChild(tool);
+		return container;
+	}
+
+	test("keyboard opens one nested call, then a sibling, and collapses the first", () => {
+		const container = createRun();
+		text(container);
+		container.moveFocus(1);
+		container.moveFocus(1);
+		expect(text(container)).toContain("› ✓ read");
+		expect(text(container)).not.toContain("TAILA");
+
+		container.toggleFocused();
+		expect(text(container)).toContain("TAILA");
+		expect(text(container)).not.toContain("TAILB");
+
+		container.moveFocus(1);
+		container.toggleFocused();
+		expect(text(container)).toContain("TAILA");
+		expect(text(container)).toContain("TAILB");
+		expect(text(container)).not.toContain("TAILC");
+
+		container.moveFocus(-1);
+		container.toggleFocused();
+		expect(text(container)).not.toContain("TAILA");
+		expect(text(container)).toContain("TAILB");
+	});
+
+	test("a click opens one nested call and leaves its siblings", () => {
+		const container = createRun();
+		clickRow(container, "Ran 1 tool");
+		clickRow(container, "/tmp/C");
+		expect(text(container)).toContain("TAILC");
+		expect(text(container)).not.toContain("TAILA");
+		expect(text(container)).not.toContain("TAILB");
 	});
 });
