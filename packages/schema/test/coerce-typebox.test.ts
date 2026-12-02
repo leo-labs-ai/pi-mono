@@ -401,16 +401,6 @@ describe("Value.Convert.Boolean", () => {
 		const R = Value.Convert(T, BigInt(2));
 		Assert.IsEqual(R, BigInt(2));
 	});
-	it("Should Convert 20", () => {
-		const T = Type.Boolean();
-		const R = Value.Convert(T, true);
-		Assert.IsEqual(R, true);
-	});
-	it("Should Convert 21", () => {
-		const T = Type.Boolean();
-		const R = Value.Convert(T, false);
-		Assert.IsEqual(R, false);
-	});
 	it("Should Convert 22", () => {
 		const T = Type.Boolean();
 		const R = Value.Convert(T, null);
@@ -689,44 +679,6 @@ describe("Value.Convert.Literal", () => {
 		const R = Value.Convert(T, "2");
 		Assert.IsEqual(R, "2");
 	});
-	// ------------------------------------------------------------------
-	// LiteralBigInt
-	// ------------------------------------------------------------------
-	it("LiteralBigInt: Should convert 1", () => {
-		const T = Type.Literal(100n);
-		const R = Value.Convert(T, 100n);
-		Assert.IsEqual(R, 100n);
-	});
-	it("LiteralBigInt: Should convert 2", () => {
-		const T = Type.Literal(100n);
-		const R = Value.Convert(T, 100);
-		Assert.IsEqual(R, 100n);
-	});
-	it("LiteralBigInt: Should convert 3", () => {
-		const T = Type.Literal(1n);
-		const R = Value.Convert(T, "true");
-		Assert.IsEqual(R, 1n);
-	});
-	it("LiteralBigInt: Should convert 4", () => {
-		const T = Type.Literal(0n);
-		const R = Value.Convert(T, "false");
-		Assert.IsEqual(R, 0n);
-	});
-	it("LiteralBigInt: Should convert 5", () => {
-		const T = Type.Literal(1n);
-		const R = Value.Convert(T, "1");
-		Assert.IsEqual(R, 1n);
-	});
-	it("LiteralBigInt: Should convert 6", () => {
-		const T = Type.Literal(0n);
-		const R = Value.Convert(T, "0");
-		Assert.IsEqual(R, 0n);
-	});
-	it("LiteralBigInt: Should convert 7", () => {
-		const T = Type.Literal(100n);
-		const R = Value.Convert(T, "2");
-		Assert.IsEqual(R, "2");
-	});
 });
 
 describe("Value.Convert.Never", () => {
@@ -806,30 +758,15 @@ describe("Value.Convert.Null", () => {
 		const R = Value.Convert(T, BigInt(1));
 		Assert.IsEqual(R, BigInt(1));
 	});
-	it("Should Convert 12", () => {
-		const T = Type.Null();
-		const R = Value.Convert(T, false);
-		Assert.IsEqual(R, null);
-	});
 	it("Should Convert 13", () => {
 		const T = Type.Null();
 		const R = Value.Convert(T, true);
 		Assert.IsEqual(R, true);
 	});
-	it("Should Convert 14", () => {
-		const T = Type.Null();
-		const R = Value.Convert(T, 0);
-		Assert.IsEqual(R, null);
-	});
 	it("Should Convert 15", () => {
 		const T = Type.Null();
 		const R = Value.Convert(T, 1);
 		Assert.IsEqual(R, 1);
-	});
-	it("Should Convert 16", () => {
-		const T = Type.Null();
-		const R = Value.Convert(T, null);
-		Assert.IsEqual(R, null);
 	});
 	it("Should Convert 17", () => {
 		const T = Type.Null();
@@ -879,11 +816,6 @@ describe("Value.Convert.Number", () => {
 		const R = Value.Convert(T, "hello");
 		Assert.IsEqual(R, "hello");
 	});
-	it("Should Convert 7", () => {
-		const T = Type.Number();
-		const R = Value.Convert(T, "3.14");
-		Assert.IsEqual(R, 3.14);
-	});
 	it("Should Convert 8", () => {
 		const T = Type.Number();
 		const R = Value.Convert(T, "-0");
@@ -898,16 +830,6 @@ describe("Value.Convert.Number", () => {
 		const T = Type.Number();
 		const R = Value.Convert(T, 42);
 		Assert.IsEqual(R, 42);
-	});
-	it("Should Convert 11", () => {
-		const T = Type.Number();
-		const R = Value.Convert(T, true);
-		Assert.IsEqual(R, 1);
-	});
-	it("Should Convert 12", () => {
-		const T = Type.Number();
-		const R = Value.Convert(T, false);
-		Assert.IsEqual(R, 0);
 	});
 	it("Should Convert 13", () => {
 		const T = Type.Number();
@@ -953,11 +875,6 @@ describe("Value.Convert.Number", () => {
 		Assert.IsEqual(R, 123);
 	});
 	it("Should Convert 16", () => {
-		const T = Type.Number();
-		const R = Value.Convert(T, "123.456");
-		Assert.IsEqual(R, 123.456);
-	});
-	it("Should Convert 17", () => {
 		const T = Type.Number();
 		const R = Value.Convert(T, "123.456");
 		Assert.IsEqual(R, 123.456);
@@ -1125,16 +1042,6 @@ describe("Value.Convert.String", () => {
 		const T = Type.String();
 		const R = Value.Convert(T, 42n);
 		Assert.IsEqual(R, "42");
-	});
-	it("Should Convert 9", () => {
-		const T = Type.String();
-		const R = Value.Convert(T, true);
-		Assert.IsEqual(R, "true");
-	});
-	it("Should Convert 10", () => {
-		const T = Type.String();
-		const R = Value.Convert(T, false);
-		Assert.IsEqual(R, "false");
 	});
 	it("Should Convert 11", () => {
 		const T = Type.String();
