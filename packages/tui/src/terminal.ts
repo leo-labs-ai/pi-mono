@@ -84,6 +84,7 @@ export function normalizeAppleTerminalInput(data: string, isAppleTerminal: boole
  * Minimal terminal interface for TUI
  */
 export interface Terminal {
+	readonly isTTY?: boolean;
 	// Start the terminal with input and resize handlers
 	start(onInput: (data: string) => void, onResize: () => void): void;
 
@@ -162,6 +163,10 @@ export function resolveEscapeTimeoutMs(env: NodeJS.ProcessEnv = process.env): nu
  * Real terminal using process.stdin/stdout
  */
 export class ProcessTerminal implements Terminal {
+	get isTTY(): boolean {
+		return process.stdout.isTTY === true;
+	}
+
 	private wasRaw = false;
 	private inputHandler?: (data: string) => void;
 	private resizeHandler?: () => void;

@@ -423,6 +423,7 @@ export const SettingsSchema = Type.Object(
 				description: 'WebSocket connect or open handshake timeout in milliseconds; 0 or "disabled" disables it.',
 			}),
 		),
+		reduceMotion: Type.Optional(Type.Boolean({ default: false })),
 		tuiMode: Type.Optional(
 			Type.Union([Type.Literal("regular"), Type.Literal("fullscreen")], {
 				default: SETTINGS_DEFAULTS.tuiMode,

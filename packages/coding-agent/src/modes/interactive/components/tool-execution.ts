@@ -56,6 +56,7 @@ export class ToolExecutionComponent extends Container {
 	private argsComplete = false;
 	/** `updateArgs()` ran since the last display update; the next render applies it. */
 	private argsPending = false;
+	private elapsedSecond?: number;
 	private result?: {
 		content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
 		isError: boolean;
@@ -166,7 +167,8 @@ export class ToolExecutionComponent extends Container {
 
 	private createResultRegion(component: Component): MouseRegion {
 		return new MouseRegion(component, (event) => {
-			if (!this.result || event.type !== "click" || event.button !== "left") return undefined;
+			if ((!this.result && this.toolName !== "codemode") || event.type !== "click" || event.button !== "left")
+				return undefined;
 			this.setExpanded(!this.expanded);
 			return { handled: true };
 		});
@@ -241,13 +243,25 @@ export class ToolExecutionComponent extends Container {
 		this.updateDisplay();
 	}
 
-	getActivity(): { name: string; nested: string[]; pending: boolean; failed: boolean } | undefined {
+	getActivity():
+		| { name: string; nested: string[]; pending: boolean; failed: boolean; durationMs?: number }
+		| undefined {
 		if (this.hideComponent || this.getRenderShell() === "self") return undefined;
 		const calls: unknown = this.toolName === "codemode" ? this.result?.details?.calls : undefined;
 		const nested = Array.isArray(calls)
 			? calls.flatMap((call) => (typeof call?.name === "string" ? [call.name] : []))
 			: [];
-		return { name: this.toolName, nested, pending: this.isPartial, failed: this.result?.isError ?? false };
+		const durationMs =
+			this.isPartial && this.rendererState.startedAt !== undefined
+				? Date.now() - this.rendererState.startedAt
+				: this.result?.durationMs;
+		return {
+			name: this.toolName,
+			nested,
+			pending: this.isPartial,
+			failed: this.result?.isError ?? false,
+			durationMs,
+		};
 	}
 
 	setOutputPad(outputPad: number): void {
@@ -271,7 +285,12 @@ export class ToolExecutionComponent extends Container {
 	}
 
 	override render(width: number): string[] {
-		if (this.argsPending) this.updateDisplay();
+		const second =
+			this.toolName === "codemode" && this.isPartial && this.result && this.rendererState.startedAt !== undefined
+				? Math.floor((Date.now() - this.rendererState.startedAt) / 1000)
+				: undefined;
+		if (this.argsPending || second !== this.elapsedSecond) this.updateDisplay();
+		this.elapsedSecond = second;
 		if (this.hideComponent) {
 			return [];
 		}

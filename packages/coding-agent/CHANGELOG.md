@@ -9,6 +9,8 @@ This package's release notes are split:
 
 ## Unreleased
 
+- Code Mode groups open before the first result and show a compact status with optional shimmer. ([#710](https://github.com/leo-labs-ai/pi-mono/issues/710)).
+
 - Fix: `marked` is declared only as a production dependency. It was also listed under `devDependencies`, so a lockfile could mark the coding-agent copy dev-only and `npm ci --omit=dev` installs dropped it, failing at startup with "requires marked" ([#693](https://github.com/leo-labs-ai/pi-mono/issues/693)).
 - Fix: quitting fullscreen mode turns mouse reporting off before draining input. Before, pointer motion reports sent during the exit drain could leak into the parent shell as escape text ([#656](https://github.com/leo-labs-ai/pi-mono/issues/656)).
 - Fix: in fullscreen mode, Cmd+C copies the active selection in terminals that forward it as `super+c` (Rex, Kitty protocol). Fullscreen mouse tracking owns the selection, so the terminal had nothing to copy. The new `tui.altScreen.copy` binding defaults to `super+c` ([#656](https://github.com/leo-labs-ai/pi-mono/issues/656)).

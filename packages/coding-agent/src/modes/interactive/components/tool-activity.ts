@@ -1,7 +1,8 @@
-import { type Component, Container, MouseRegion, Text } from "@leo-labs-ai/pi-tui";
+import { type Component, Container, MouseRegion, Text, truncateToWidth } from "@leo-labs-ai/pi-tui";
+import { formatToolDuration } from "../../../core/tools/render-utils.ts";
+import { stripAnsi } from "../../../utils/ansi.ts";
 import { theme } from "../theme/theme.ts";
 import { AssistantMessageComponent } from "./assistant-message.ts";
-import { keyHint } from "./keybinding-hints.ts";
 import { ToolExecutionComponent } from "./tool-execution.ts";
 
 const searchLabels = ["search", "searches"] as const;
@@ -18,6 +19,10 @@ const toolLabels = new Map<string, readonly [string, string]>([
 	["codemode", ["Code Mode run", "Code Mode runs"]],
 ]);
 
+export function groupMotionEnabled(tty: boolean | undefined, reduced: boolean, env: NodeJS.ProcessEnv): boolean {
+	return tty === true && !reduced && env.REDUCE_MOTION !== "1" && !env.NO_COLOR && env.TERM !== "dumb";
+}
+
 /** Projects the transcript without moving the live components or their mouse targets. */
 export class ToolActivityContainer extends Container {
 	private readonly isExpanded: () => boolean;
@@ -29,8 +34,19 @@ export class ToolActivityContainer extends Container {
 	// Groups as of the last render, oldest first. The keyboard acts on these.
 	private groups: ToolExecutionComponent[][] = [];
 
-	constructor(isExpanded: () => boolean, requestRender: () => void) {
+	private readonly screenLines?: () => string[];
+	private readonly animate: () => boolean;
+	private frame?: NodeJS.Timeout;
+
+	constructor(
+		isExpanded: () => boolean,
+		requestRender: () => void,
+		screenLines?: () => string[],
+		animate = () => false,
+	) {
 		super();
+		this.screenLines = screenLines;
+		this.animate = animate;
 		this.isExpanded = isExpanded;
 		this.requestRender = requestRender;
 	}
@@ -110,7 +126,36 @@ export class ToolActivityContainer extends Container {
 	}
 
 	override render(width: number): string[] {
-		if (this.isExpanded()) return super.render(width);
+		clearTimeout(this.frame);
+		const animate = this.animate();
+		const delays = new Map<string, number>();
+		let pendingDetails = false;
+		const schedule = () => {
+			if (!this.screenLines || (!delays.size && !pendingDetails)) return;
+			queueMicrotask(() => {
+				let delay = Infinity;
+				for (const line of this.screenLines?.() ?? []) {
+					const row = stripAnsi(line).trim();
+					// Fullscreen paints a scrollbar into the last column, which may also cover the summary's last cell.
+					const shown = row.replace(/\s*[│┃█]$/, "");
+					for (const [key, wait] of delays) {
+						if (shown === key || (shown !== row && key.startsWith(shown) && key.length - shown.length <= 1)) {
+							delay = Math.min(delay, wait);
+						}
+					}
+					if (pendingDetails && /^Elapsed \d/.test(row)) delay = Math.min(delay, 1000);
+				}
+				clearTimeout(this.frame);
+				if (Number.isFinite(delay)) this.frame = setTimeout(this.requestRender, delay).unref();
+			});
+		};
+		if (this.isExpanded()) {
+			pendingDetails = this.children.some(
+				(child) => child instanceof ToolExecutionComponent && child.getActivity()?.pending,
+			);
+			schedule();
+			return super.render(width);
+		}
 		const transcript = this.children;
 		const visible: Component[] = [];
 		const groups: ToolExecutionComponent[][] = [];
@@ -142,12 +187,27 @@ export class ToolActivityContainer extends Container {
 				const head = run[0].tool;
 				groups.push(run.map(({ tool }) => tool));
 				const open = this.openRuns.has(head);
-				const hint = open
-					? `click to collapse · ${keyHint("app.tools.next", "next call")} · ${keyHint("app.tools.previous", "previous")} · ${keyHint("app.tools.toggleCall", "expand call")}`
-					: `click to open · ${keyHint("app.tools.next", "open group")} · ${keyHint("app.tools.expand", "expand all")}`;
-				const summary = `${open ? "▾" : "▸"} ${label} · ${parts.join(", ")} · ${hint}`;
+				const now = Date.now();
+				const cycle = label.length + 3;
+				const phase = Math.floor(now / 180) % cycle;
+				const status =
+					pending && animate
+						? [...label].map((ch, i) => theme.fg(i === phase ? "accent" : "muted", ch)).join("")
+						: label;
+				const duration = run.reduce((sum, { activity }) => sum + (activity.durationMs ?? 0), 0);
+				const prefix = `${open ? "▾" : "▸"} ${status}`;
+
+				const summary = truncateToWidth(
+					`${prefix} · ${run.some(({ activity }) => activity.durationMs !== undefined) ? formatToolDuration(duration) : "—"} · ${parts.join(", ")}`,
+					width,
+				);
+				if (pending) {
+					const steps = phase < label.length ? 1 : cycle - phase;
+					delays.set(stripAnsi(summary).trim(), animate ? steps * 180 - (now % 180) : 1000);
+					pendingDetails ||= open;
+				}
 				visible.push(
-					new MouseRegion(new Text(summary, 1, 1), (event) => {
+					new MouseRegion(new Text(summary, 0, 0), (event) => {
 						if (event.type !== "click" || event.button !== "left") return undefined;
 						if (this.openRuns.delete(head)) {
 							if (this.focus?.head === head) this.focus = undefined;
@@ -185,6 +245,7 @@ export class ToolActivityContainer extends Container {
 			}
 		}
 		flush();
+		schedule();
 		this.groups = groups;
 		this.children = visible;
 		try {

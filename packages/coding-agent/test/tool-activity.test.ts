@@ -1,8 +1,8 @@
 import type { TUI, TuiMouseEvent } from "@leo-labs-ai/pi-tui";
-import { beforeAll, describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test, vi } from "vitest";
 import { createReadToolDefinition } from "../src/core/tools/read.ts";
 import { codemodeRenderers } from "../src/extensions/codemode/renderer.ts";
-import { ToolActivityContainer } from "../src/modes/interactive/components/tool-activity.ts";
+import { groupMotionEnabled, ToolActivityContainer } from "../src/modes/interactive/components/tool-activity.ts";
 import { ToolExecutionComponent } from "../src/modes/interactive/components/tool-execution.ts";
 import { initTheme } from "../src/modes/interactive/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
@@ -164,7 +164,7 @@ describe("ToolActivityContainer nested Code Mode calls", () => {
 			durationMs: 5,
 		}));
 
-	function createRun(names = ["A", "B", "C"]) {
+	function createRun(names = ["A", "B", "C"], running = false) {
 		const calls = nestedCalls(names);
 		const tool = new ToolExecutionComponent(
 			"codemode",
@@ -180,7 +180,7 @@ describe("ToolActivityContainer nested Code Mode calls", () => {
 				{ content: [{ type: "text", text: "done" }], details: { calls: list }, isError: false },
 				false,
 			);
-		setCalls(calls);
+		if (!running) setCalls(calls);
 		const container = new ToolActivityContainer(
 			() => false,
 			() => {},
@@ -188,6 +188,125 @@ describe("ToolActivityContainer nested Code Mode calls", () => {
 		container.addChild(tool);
 		return Object.assign(container, { setCalls, nestedCalls });
 	}
+
+	// #710: the group opens, but the script title ignored clicks until the first result.
+	test("opens a running script before its first result", () => {
+		const container = createRun([], true);
+		clickRow(container, "Running 1 tool");
+		clickRow(container, "codemode");
+		expect((container.children[0] as ToolExecutionComponent).isExpanded()).toBe(true);
+	});
+
+	test("terminal, settings and environment control shimmer", () => {
+		expect(groupMotionEnabled(true, false, { NO_COLOR: "" })).toBe(true);
+		expect(groupMotionEnabled(false, false, {})).toBe(false);
+		expect(groupMotionEnabled(true, true, {})).toBe(false);
+		expect(groupMotionEnabled(true, false, { REDUCE_MOTION: "1" })).toBe(false);
+		expect(groupMotionEnabled(true, false, { NO_COLOR: "1" })).toBe(false);
+	});
+
+	// PR #711 review: fullscreen paints a scrollbar glyph into the last column of each row.
+	test("a summary row with a trailing scrollbar still schedules frames", async () => {
+		vi.useFakeTimers();
+		try {
+			let animate = true;
+			let screen: string[] = [];
+			const draw = vi.fn();
+			const container = new ToolActivityContainer(
+				() => false,
+				draw,
+				() => screen,
+				() => animate,
+			);
+			const run = createRun([], true);
+			container.addChild(run.children[0]);
+			const withScrollbar = (lines: string[]) => lines.map((line) => `${stripAnsi(line).padEnd(WIDTH - 1)}│`);
+			vi.setSystemTime(0);
+			screen = withScrollbar(container.render(WIDTH));
+			await Promise.resolve();
+			vi.advanceTimersByTime(180);
+			expect(draw).toHaveBeenCalledTimes(1);
+
+			animate = false;
+			screen = withScrollbar(container.render(WIDTH));
+			await Promise.resolve();
+			vi.advanceTimersByTime(999);
+			expect(draw).toHaveBeenCalledTimes(1);
+			vi.advanceTimersByTime(1);
+			expect(draw).toHaveBeenCalledTimes(2);
+
+			// A summary as wide as the screen loses its last cell to the scrollbar.
+			const narrow = 24;
+			screen = container.render(narrow).map((line) => `${stripAnsi(line).slice(0, narrow - 1)}│`);
+			await Promise.resolve();
+			vi.advanceTimersByTime(1000);
+			expect(draw).toHaveBeenCalledTimes(3);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("only a visible running label schedules another frame", async () => {
+		vi.useFakeTimers();
+		let animate = true;
+		try {
+			let expanded = false;
+			let screen: string[] = [];
+			const draw = vi.fn();
+			const container = new ToolActivityContainer(
+				() => expanded,
+				draw,
+				() => screen,
+				() => animate,
+			);
+			const run = createRun([], true);
+			container.addChild(run.children[0]);
+			vi.setSystemTime(0);
+			screen = container.render(WIDTH);
+			await Promise.resolve();
+			vi.advanceTimersByTime(180);
+			expect(draw).toHaveBeenCalledTimes(1);
+			const second = container.render(WIDTH);
+			expect(second).not.toEqual(screen);
+			expect(second.map(stripAnsi)).toEqual(screen.map(stripAnsi));
+			screen = [];
+			await Promise.resolve();
+			expect(vi.getTimerCount()).toBe(0);
+			animate = false;
+			const tool = run.children[0] as ToolExecutionComponent;
+			tool.markExecutionStarted();
+			tool.updateResult({ content: [], details: { calls: [] }, isError: false }, true);
+			screen = container.render(WIDTH);
+			await Promise.resolve();
+			vi.advanceTimersByTime(999);
+			expect(draw).toHaveBeenCalledTimes(1);
+			vi.advanceTimersByTime(1);
+			expect(draw).toHaveBeenCalledTimes(2);
+			expect(text(container)).toContain("1.0s");
+			expanded = true;
+			screen = container.render(WIDTH);
+			await Promise.resolve();
+			vi.advanceTimersByTime(1000);
+			expect(draw).toHaveBeenCalledTimes(3);
+			expect(text(container)).toContain("Elapsed 2.0s");
+			run.setCalls([]);
+			screen = container.render(WIDTH);
+			await Promise.resolve();
+			expect(vi.getTimerCount()).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("collapses even a short run to one row at wide and narrow widths", () => {
+		const container = createRun();
+		expect(container.render(WIDTH).map((line) => stripAnsi(line).trim())).toEqual([
+			"▸ Ran 1 tool · — · 1 Code Mode run, 3 reads",
+		]);
+		expect(container.render(18)).toHaveLength(1);
+		clickRow(container, "Ran 1 tool");
+		expect(text(container)).toContain("/tmp/A");
+	});
 
 	test("keyboard opens one nested call, then a sibling, and collapses the first", () => {
 		const container = createRun();
