@@ -205,6 +205,47 @@ describe("ToolActivityContainer nested Code Mode calls", () => {
 		expect(groupMotionEnabled(true, false, { NO_COLOR: "1" })).toBe(false);
 	});
 
+	// PR #711 review: fullscreen paints a scrollbar glyph into the last column of each row.
+	test("a summary row with a trailing scrollbar still schedules frames", async () => {
+		vi.useFakeTimers();
+		try {
+			let animate = true;
+			let screen: string[] = [];
+			const draw = vi.fn();
+			const container = new ToolActivityContainer(
+				() => false,
+				draw,
+				() => screen,
+				() => animate,
+			);
+			const run = createRun([], true);
+			container.addChild(run.children[0]);
+			const withScrollbar = (lines: string[]) => lines.map((line) => `${stripAnsi(line).padEnd(WIDTH - 1)}│`);
+			vi.setSystemTime(0);
+			screen = withScrollbar(container.render(WIDTH));
+			await Promise.resolve();
+			vi.advanceTimersByTime(180);
+			expect(draw).toHaveBeenCalledTimes(1);
+
+			animate = false;
+			screen = withScrollbar(container.render(WIDTH));
+			await Promise.resolve();
+			vi.advanceTimersByTime(999);
+			expect(draw).toHaveBeenCalledTimes(1);
+			vi.advanceTimersByTime(1);
+			expect(draw).toHaveBeenCalledTimes(2);
+
+			// A summary as wide as the screen loses its last cell to the scrollbar.
+			const narrow = 24;
+			screen = container.render(narrow).map((line) => `${stripAnsi(line).slice(0, narrow - 1)}│`);
+			await Promise.resolve();
+			vi.advanceTimersByTime(1000);
+			expect(draw).toHaveBeenCalledTimes(3);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	test("only a visible running label schedules another frame", async () => {
 		vi.useFakeTimers();
 		let animate = true;

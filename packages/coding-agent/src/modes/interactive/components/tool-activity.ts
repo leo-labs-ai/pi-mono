@@ -136,7 +136,13 @@ export class ToolActivityContainer extends Container {
 				let delay = Infinity;
 				for (const line of this.screenLines?.() ?? []) {
 					const row = stripAnsi(line).trim();
-					delay = Math.min(delay, delays.get(row) ?? Infinity);
+					// Fullscreen paints a scrollbar into the last column, which may also cover the summary's last cell.
+					const shown = row.replace(/\s*[│┃█]$/, "");
+					for (const [key, wait] of delays) {
+						if (shown === key || (shown !== row && key.startsWith(shown) && key.length - shown.length <= 1)) {
+							delay = Math.min(delay, wait);
+						}
+					}
 					if (pendingDetails && /^Elapsed \d/.test(row)) delay = Math.min(delay, 1000);
 				}
 				clearTimeout(this.frame);
