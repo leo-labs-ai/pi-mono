@@ -1,7 +1,7 @@
 import type { TUI, TuiMouseEvent } from "@leo-labs-ai/pi-tui";
 import { beforeAll, describe, expect, test } from "vitest";
-
 import { createReadToolDefinition } from "../src/core/tools/read.ts";
+import { codemodeRenderers } from "../src/extensions/codemode/renderer.ts";
 import { ToolActivityContainer } from "../src/modes/interactive/components/tool-activity.ts";
 import { ToolExecutionComponent } from "../src/modes/interactive/components/tool-execution.ts";
 import { initTheme } from "../src/modes/interactive/theme/theme.ts";
@@ -146,5 +146,120 @@ describe("ToolActivityContainer", () => {
 		container.moveFocus(1);
 		expect(text(container)).toContain("ALPHA-BODY");
 		expect(text(container)).toContain("BETA-BODY");
+	});
+});
+
+describe("ToolActivityContainer nested Code Mode calls", () => {
+	beforeAll(() => {
+		initTheme("dark");
+	});
+
+	// The long argument tail only shows when the call row is opened.
+	const nestedCalls = (names: string[]) =>
+		names.map((name) => ({
+			id: `call/${name}`,
+			name: "read",
+			args: JSON.stringify({ path: `/tmp/${name}${"x".repeat(85)}TAIL${name}` }),
+			status: "ok" as const,
+			durationMs: 5,
+		}));
+
+	function createRun(names = ["A", "B", "C"]) {
+		const calls = nestedCalls(names);
+		const tool = new ToolExecutionComponent(
+			"codemode",
+			"cm",
+			{ code: "" },
+			{},
+			{ ...codemodeRenderers } as never,
+			{ requestRender: () => {} } as unknown as TUI,
+			process.cwd(),
+		);
+		const setCalls = (list: typeof calls) =>
+			tool.updateResult(
+				{ content: [{ type: "text", text: "done" }], details: { calls: list }, isError: false },
+				false,
+			);
+		setCalls(calls);
+		const container = new ToolActivityContainer(
+			() => false,
+			() => {},
+		);
+		container.addChild(tool);
+		return Object.assign(container, { setCalls, nestedCalls });
+	}
+
+	test("keyboard opens one nested call, then a sibling, and collapses the first", () => {
+		const container = createRun();
+		text(container);
+		container.moveFocus(1);
+		container.moveFocus(1);
+		expect(text(container)).toContain("› ✓ read");
+		expect(text(container)).not.toContain("TAILA");
+
+		container.toggleFocused();
+		expect(text(container)).toContain("TAILA");
+		expect(text(container)).not.toContain("TAILB");
+
+		container.moveFocus(1);
+		container.toggleFocused();
+		expect(text(container)).toContain("TAILA");
+		expect(text(container)).toContain("TAILB");
+		expect(text(container)).not.toContain("TAILC");
+
+		container.moveFocus(-1);
+		container.toggleFocused();
+		expect(text(container)).not.toContain("TAILA");
+		expect(text(container)).toContain("TAILB");
+	});
+
+	test("a click opens one nested call and leaves its siblings", () => {
+		const container = createRun();
+		clickRow(container, "Ran 1 tool");
+		clickRow(container, "/tmp/C");
+		expect(text(container)).toContain("TAILC");
+		expect(text(container)).not.toContain("TAILA");
+		expect(text(container)).not.toContain("TAILB");
+	});
+
+	test("a nested call collapses inside a run opened on its own", () => {
+		const container = createRun();
+		text(container);
+		container.moveFocus(1);
+		container.toggleFocused();
+		expect(text(container)).toContain("TAILA");
+		expect(text(container)).toContain("TAILB");
+
+		container.moveFocus(1);
+		expect(text(container)).toContain("› ✓ read");
+		container.toggleFocused();
+		expect(text(container)).not.toContain("TAILA");
+		expect(text(container)).toContain("TAILB");
+	});
+
+	test("keyboard focus stays on the same nested call when the preview shifts", () => {
+		const names = Array.from({ length: 9 }, (_, index) => String.fromCharCode(65 + index));
+		const container = createRun(names);
+		text(container);
+		// Stops: the run, then the 8 listed calls B..I; the third nested stop is D.
+		for (let step = 0; step < 4; step++) container.moveFocus(1);
+		container.setCalls(container.nestedCalls([...names, "J"]));
+		container.toggleFocused();
+		const shown = text(container);
+		expect(shown).toContain("TAILD");
+		expect(shown).not.toContain("TAILE");
+		expect(shown).not.toContain("TAILC");
+	});
+
+	test("repeated toggles act on the parent once its focused nested call left the preview", () => {
+		const names = Array.from({ length: 9 }, (_, index) => String.fromCharCode(65 + index));
+		const container = createRun(names);
+		text(container);
+		for (let step = 0; step < 2; step++) container.moveFocus(1);
+		container.setCalls(container.nestedCalls([...names, "J"]));
+		container.toggleFocused();
+		expect(text(container)).toContain("TAILB");
+		container.toggleFocused();
+		expect(text(container)).not.toContain("TAILB");
 	});
 });

@@ -24,8 +24,8 @@ export class ToolActivityContainer extends Container {
 	private readonly requestRender: () => void;
 	// Opened groups, keyed by their first call: it stays the first call while the group grows.
 	private readonly openRuns = new WeakSet<ToolExecutionComponent>();
-	// The call the keyboard acts on, inside an opened group.
-	private focus: { head: ToolExecutionComponent; index: number } | undefined;
+	// The row the keyboard acts on, inside an opened group: a call, or one nested call of a Code Mode run.
+	private focus: { head: ToolExecutionComponent; tool: ToolExecutionComponent; call?: string } | undefined;
 	// Groups as of the last render, oldest first. The keyboard acts on these.
 	private groups: ToolExecutionComponent[][] = [];
 
@@ -35,33 +35,77 @@ export class ToolActivityContainer extends Container {
 		this.requestRender = requestRender;
 	}
 
+	/** The rows the keyboard walks in a group: each call, then the nested calls its row lists. */
+	private static stops(group: ToolExecutionComponent[]): { tool: ToolExecutionComponent; call?: string }[] {
+		return group.flatMap((tool) => [{ tool }, ...tool.getNestedCallIds().map((call) => ({ tool, call }))]);
+	}
+
+	/** The focused row among a group's stops. A nested call that left the preview falls back to its call. */
+	private static locate(
+		stops: { tool: ToolExecutionComponent; call?: string }[],
+		focus: NonNullable<ToolActivityContainer["focus"]>,
+	): number {
+		const exact = stops.findIndex((stop) => stop.tool === focus.tool && stop.call === focus.call);
+		return exact >= 0 ? exact : stops.findIndex((stop) => stop.tool === focus.tool && stop.call === undefined);
+	}
+
+	/** Moves focus to the parent call when its focused nested call left the preview, so repeated keys act on the row shown as focused. */
+	private reconcileFocus(): void {
+		const group = this.focus && this.groups.find((candidate) => candidate[0] === this.focus?.head);
+		if (!this.focus || !group || !this.focus.call) return;
+		if (
+			!ToolActivityContainer.stops(group).some(
+				(stop) => stop.tool === this.focus?.tool && stop.call === this.focus.call,
+			)
+		) {
+			this.focus = { head: this.focus.head, tool: this.focus.tool };
+		}
+	}
+
+	/** Shows the focus on the nested call row, and nowhere else. */
+	private markFocus(): void {
+		const group = this.focus && this.groups.find((candidate) => candidate[0] === this.focus?.head);
+		const stops = group ? ToolActivityContainer.stops(group) : [];
+		const stop = this.focus ? stops[ToolActivityContainer.locate(stops, this.focus)] : undefined;
+		for (const tool of this.groups.flat()) tool.setFocusedNestedCall(stop?.tool === tool ? stop.call : undefined);
+	}
+
 	/** Moves keyboard focus to the next or previous call. The first move opens the newest group; moving past either end collapses it. */
 	moveFocus(step: 1 | -1): void {
 		if (this.isExpanded()) return;
+		this.reconcileFocus();
 		const focused = this.focus && this.groups.find((group) => group[0] === this.focus?.head);
 		if (!this.focus || !focused) {
 			const group = this.groups.at(-1);
 			if (!group) return;
 			this.openRuns.add(group[0]);
-			this.focus = { head: group[0], index: step === 1 ? 0 : group.length - 1 };
+			const stops = ToolActivityContainer.stops(group);
+			const { tool, call } = stops[step === 1 ? 0 : stops.length - 1];
+			this.focus = { head: group[0], tool, call };
 		} else {
-			const index = this.focus.index + step;
-			if (index < 0 || index >= focused.length) {
+			const stops = ToolActivityContainer.stops(focused);
+			const next = stops[ToolActivityContainer.locate(stops, this.focus) + step];
+			if (!next) {
 				this.openRuns.delete(this.focus.head);
 				this.focus = undefined;
 			} else {
-				this.focus = { head: this.focus.head, index };
+				this.focus = { head: this.focus.head, tool: next.tool, call: next.call };
 			}
 		}
+		this.markFocus();
 		this.requestRender();
 	}
 
-	/** Expands or collapses only the focused call. */
+	/** Expands or collapses only the focused call or nested call. */
 	toggleFocused(): void {
 		if (this.isExpanded()) return;
-		const tool = this.focus && this.groups.find((group) => group[0] === this.focus?.head)?.[this.focus.index];
-		if (!tool) return;
-		tool.setExpanded(!tool.isExpanded());
+		this.reconcileFocus();
+		const group = this.focus && this.groups.find((candidate) => candidate[0] === this.focus?.head);
+		const stops = group ? ToolActivityContainer.stops(group) : [];
+		const stop = this.focus ? stops[ToolActivityContainer.locate(stops, this.focus)] : undefined;
+		if (!stop) return;
+		if (stop.call) stop.tool.toggleNestedCall(stop.call);
+		else stop.tool.setExpanded(!stop.tool.isExpanded());
 		this.requestRender();
 	}
 
@@ -107,6 +151,7 @@ export class ToolActivityContainer extends Container {
 						if (event.type !== "click" || event.button !== "left") return undefined;
 						if (this.openRuns.delete(head)) {
 							if (this.focus?.head === head) this.focus = undefined;
+							this.markFocus();
 						} else {
 							this.openRuns.add(head);
 						}
@@ -116,8 +161,12 @@ export class ToolActivityContainer extends Container {
 				);
 				// An opened group lists its calls; each call then expands on its own, by click or keyboard.
 				if (open) {
+					const stops = ToolActivityContainer.stops(run.map((entry) => entry.tool));
+					const focused =
+						this.focus?.head === head ? stops[ToolActivityContainer.locate(stops, this.focus)] : undefined;
 					run.forEach(({ tool }, index) => {
-						if (this.focus?.head === head && this.focus.index === index) {
+						const stop = focused;
+						if (stop?.tool === tool && !stop.call) {
 							visible.push(new Text(theme.fg("accent", `  › call ${index + 1} of ${run.length}`), 0, 0));
 						}
 						visible.push(tool);

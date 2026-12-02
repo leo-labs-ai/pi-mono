@@ -83,6 +83,7 @@ export class ToolExecutionComponent extends Container {
 		this.outputPad = options.outputPad ?? 1;
 		this.ui = ui;
 		this.cwd = cwd;
+		this.rendererState.toggleCall = (id: string) => this.toggleNestedCall(id);
 
 		this.addChild(new Spacer(1));
 
@@ -212,8 +213,31 @@ export class ToolExecutionComponent extends Container {
 		return this.expanded;
 	}
 
+	/** Ids of the nested Code Mode calls the row lists now, in order. Empty for other tools. */
+	getNestedCallIds(): string[] {
+		return this.toolName === "codemode" ? (this.rendererState.shownCallIds ?? []) : [];
+	}
+
+	/** Opens or closes one nested call without touching its siblings. */
+	toggleNestedCall(id: string): void {
+		this.rendererState.openCalls ??= new Map<string, boolean>();
+		const open: Map<string, boolean> = this.rendererState.openCalls;
+		open.set(id, !(open.get(id) ?? this.expanded));
+		this.updateDisplay();
+		this.ui.requestRender();
+	}
+
+	/** Marks the nested call the keyboard is on; undefined clears the mark. */
+	setFocusedNestedCall(id: string | undefined): void {
+		if (this.rendererState.focusedCall === id) return;
+		this.rendererState.focusedCall = id;
+		this.updateDisplay();
+	}
+
 	setExpanded(expanded: boolean): void {
 		this.expanded = expanded;
+		// Expanding or collapsing the row sets every nested call again.
+		this.rendererState.openCalls?.clear();
 		this.updateDisplay();
 	}
 
