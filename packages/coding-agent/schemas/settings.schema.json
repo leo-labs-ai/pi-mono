@@ -700,6 +700,10 @@
       ],
       "description": "WebSocket connect or open handshake timeout in milliseconds; 0 or \"disabled\" disables it."
     },
+    "reduceMotion": {
+      "type": "boolean",
+      "default": false
+    },
     "tuiMode": {
       "anyOf": [
         {

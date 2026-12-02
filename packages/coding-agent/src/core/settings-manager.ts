@@ -1291,6 +1291,10 @@ export class SettingsManager {
 		this.save();
 	}
 
+	getReduceMotion(): boolean {
+		return this.settings.reduceMotion ?? false;
+	}
+
 	getTuiMode(): TuiMode {
 		return this.settings.tuiMode === "regular" ? "regular" : SETTINGS_DEFAULTS.tuiMode;
 	}

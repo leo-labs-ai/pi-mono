@@ -2,7 +2,7 @@ import type { TUI, TuiMouseEvent } from "@leo-labs-ai/pi-tui";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { createReadToolDefinition } from "../src/core/tools/read.ts";
 import { codemodeRenderers } from "../src/extensions/codemode/renderer.ts";
-import { ToolActivityContainer } from "../src/modes/interactive/components/tool-activity.ts";
+import { groupMotionEnabled, ToolActivityContainer } from "../src/modes/interactive/components/tool-activity.ts";
 import { ToolExecutionComponent } from "../src/modes/interactive/components/tool-execution.ts";
 import { initTheme } from "../src/modes/interactive/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
@@ -197,27 +197,33 @@ describe("ToolActivityContainer nested Code Mode calls", () => {
 		expect((container.children[0] as ToolExecutionComponent).isExpanded()).toBe(true);
 	});
 
+	test("terminal, settings and environment control shimmer", () => {
+		expect(groupMotionEnabled(true, false, { NO_COLOR: "" })).toBe(true);
+		expect(groupMotionEnabled(false, false, {})).toBe(false);
+		expect(groupMotionEnabled(true, true, {})).toBe(false);
+		expect(groupMotionEnabled(true, false, { REDUCE_MOTION: "1" })).toBe(false);
+		expect(groupMotionEnabled(true, false, { NO_COLOR: "1" })).toBe(false);
+	});
+
 	test("only a visible running label schedules another frame", async () => {
 		vi.useFakeTimers();
-		const tty = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
+		let animate = true;
 		try {
-			Object.defineProperty(process.stdout, "isTTY", { configurable: true, value: true });
-			vi.stubEnv("NO_COLOR", undefined);
-			vi.stubEnv("TERM", "xterm");
-			vi.stubEnv("REDUCE_MOTION", "0");
+			let expanded = false;
 			let screen: string[] = [];
 			const draw = vi.fn();
 			const container = new ToolActivityContainer(
-				() => false,
+				() => expanded,
 				draw,
 				() => screen,
+				() => animate,
 			);
 			const run = createRun([], true);
 			container.addChild(run.children[0]);
 			vi.setSystemTime(0);
 			screen = container.render(WIDTH);
 			await Promise.resolve();
-			vi.advanceTimersByTime(100);
+			vi.advanceTimersByTime(180);
 			expect(draw).toHaveBeenCalledTimes(1);
 			const second = container.render(WIDTH);
 			expect(second).not.toEqual(screen);
@@ -225,19 +231,28 @@ describe("ToolActivityContainer nested Code Mode calls", () => {
 			screen = [];
 			await Promise.resolve();
 			expect(vi.getTimerCount()).toBe(0);
-			vi.stubEnv("REDUCE_MOTION", "1");
+			animate = false;
+			const tool = run.children[0] as ToolExecutionComponent;
+			tool.markExecutionStarted();
+			tool.updateResult({ content: [], details: { calls: [] }, isError: false }, true);
 			screen = container.render(WIDTH);
 			await Promise.resolve();
-			expect(vi.getTimerCount()).toBe(0);
+			vi.advanceTimersByTime(999);
+			expect(draw).toHaveBeenCalledTimes(1);
+			vi.advanceTimersByTime(1);
+			expect(draw).toHaveBeenCalledTimes(2);
+			expect(text(container)).toContain("1.0s");
+			expanded = true;
+			screen = container.render(WIDTH);
+			await Promise.resolve();
+			vi.advanceTimersByTime(1000);
+			expect(draw).toHaveBeenCalledTimes(3);
+			expect(text(container)).toContain("Elapsed 2.0s");
 			run.setCalls([]);
-			vi.stubEnv("REDUCE_MOTION", "0");
 			screen = container.render(WIDTH);
 			await Promise.resolve();
 			expect(vi.getTimerCount()).toBe(0);
 		} finally {
-			if (tty) Object.defineProperty(process.stdout, "isTTY", tty);
-			else Reflect.deleteProperty(process.stdout, "isTTY");
-			vi.unstubAllEnvs();
 			vi.useRealTimers();
 		}
 	});

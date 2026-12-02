@@ -9,6 +9,8 @@ This package's release notes are split:
 
 ## Unreleased
 
+- Regular-screen hosts can read the last visible rows and query whether the terminal supports interactive output. ([#710](https://github.com/leo-labs-ai/pi-mono/issues/710)).
+
 - `TuiAltScreen`: new `tui.altScreen.copy` binding (default `super+c`) copies the active fullscreen selection. Fullscreen mouse tracking makes the selection application-owned, so terminals such as Rex that forward Cmd+C as a Kitty `super+c` key had nothing to copy (leo-labs-ai/pi-mono#656). The key passes through when no selection is active.
 - `Editor.setHighlighter()`: style spans of the editor's own text in place. The highlighter maps the current text to `{ start, end, style }` ranges and the layout pass renders those runs through `style`, so a host can show that a token was recognized while it is being typed. Ranges apply after `onLayoutLines`, leaving subclass layout overrides intact, and the grapheme under the cursor is carved out of any span so the reverse-video cursor stays visible. `LayoutLine` gained `startIndex`, the absolute document offset of the line (including word-wrapped continuation chunks), so highlighters work in document coordinates. Ranges address the plain document text, so a line that `onLayoutLines` rewrote (a subclass injecting its own ANSI) keeps the subclass's rendering and is not spliced at a stale offset.
 

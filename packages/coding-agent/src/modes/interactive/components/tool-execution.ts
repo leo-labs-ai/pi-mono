@@ -56,6 +56,7 @@ export class ToolExecutionComponent extends Container {
 	private argsComplete = false;
 	/** `updateArgs()` ran since the last display update; the next render applies it. */
 	private argsPending = false;
+	private elapsedSecond?: number;
 	private result?: {
 		content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
 		isError: boolean;
@@ -284,7 +285,12 @@ export class ToolExecutionComponent extends Container {
 	}
 
 	override render(width: number): string[] {
-		if (this.argsPending) this.updateDisplay();
+		const second =
+			this.toolName === "codemode" && this.isPartial && this.result && this.rendererState.startedAt !== undefined
+				? Math.floor((Date.now() - this.rendererState.startedAt) / 1000)
+				: undefined;
+		if (this.argsPending || second !== this.elapsedSecond) this.updateDisplay();
+		this.elapsedSecond = second;
 		if (this.hideComponent) {
 			return [];
 		}

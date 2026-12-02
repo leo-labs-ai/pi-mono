@@ -19,6 +19,10 @@ const toolLabels = new Map<string, readonly [string, string]>([
 	["codemode", ["Code Mode run", "Code Mode runs"]],
 ]);
 
+export function groupMotionEnabled(tty: boolean | undefined, reduced: boolean, env: NodeJS.ProcessEnv): boolean {
+	return tty === true && !reduced && env.REDUCE_MOTION !== "1" && !env.NO_COLOR && env.TERM !== "dumb";
+}
+
 /** Projects the transcript without moving the live components or their mouse targets. */
 export class ToolActivityContainer extends Container {
 	private readonly isExpanded: () => boolean;
@@ -31,11 +35,18 @@ export class ToolActivityContainer extends Container {
 	private groups: ToolExecutionComponent[][] = [];
 
 	private readonly screenLines?: () => string[];
+	private readonly animate: () => boolean;
 	private frame?: NodeJS.Timeout;
 
-	constructor(isExpanded: () => boolean, requestRender: () => void, screenLines?: () => string[]) {
+	constructor(
+		isExpanded: () => boolean,
+		requestRender: () => void,
+		screenLines?: () => string[],
+		animate = () => false,
+	) {
 		super();
 		this.screenLines = screenLines;
+		this.animate = animate;
 		this.isExpanded = isExpanded;
 		this.requestRender = requestRender;
 	}
@@ -116,14 +127,29 @@ export class ToolActivityContainer extends Container {
 
 	override render(width: number): string[] {
 		clearTimeout(this.frame);
-		if (this.isExpanded()) return super.render(width);
-		const animate =
-			this.screenLines &&
-			process.stdout.isTTY &&
-			process.env.NO_COLOR === undefined &&
-			process.env.TERM !== "dumb" &&
-			process.env.REDUCE_MOTION !== "1";
-		const runningLabels: string[] = [];
+		const animate = this.animate();
+		const delays = new Map<string, number>();
+		let pendingDetails = false;
+		const schedule = () => {
+			if (!this.screenLines || (!delays.size && !pendingDetails)) return;
+			queueMicrotask(() => {
+				let delay = Infinity;
+				for (const line of this.screenLines?.() ?? []) {
+					const row = stripAnsi(line).trim();
+					delay = Math.min(delay, delays.get(row) ?? Infinity);
+					if (pendingDetails && /^Elapsed \d/.test(row)) delay = Math.min(delay, 1000);
+				}
+				clearTimeout(this.frame);
+				if (Number.isFinite(delay)) this.frame = setTimeout(this.requestRender, delay).unref();
+			});
+		};
+		if (this.isExpanded()) {
+			pendingDetails = this.children.some(
+				(child) => child instanceof ToolExecutionComponent && child.getActivity()?.pending,
+			);
+			schedule();
+			return super.render(width);
+		}
 		const transcript = this.children;
 		const visible: Component[] = [];
 		const groups: ToolExecutionComponent[][] = [];
@@ -155,18 +181,25 @@ export class ToolActivityContainer extends Container {
 				const head = run[0].tool;
 				groups.push(run.map(({ tool }) => tool));
 				const open = this.openRuns.has(head);
-				const phase = Math.floor(Date.now() / 100) % 20;
+				const now = Date.now();
+				const cycle = label.length + 3;
+				const phase = Math.floor(now / 180) % cycle;
 				const status =
 					pending && animate
 						? [...label].map((ch, i) => theme.fg(i === phase ? "accent" : "muted", ch)).join("")
 						: label;
 				const duration = run.reduce((sum, { activity }) => sum + (activity.durationMs ?? 0), 0);
 				const prefix = `${open ? "▾" : "▸"} ${status}`;
-				if (pending && animate) runningLabels.push(`${open ? "▾" : "▸"} ${label} ·`);
+
 				const summary = truncateToWidth(
 					`${prefix} · ${run.some(({ activity }) => activity.durationMs !== undefined) ? formatToolDuration(duration) : "—"} · ${parts.join(", ")}`,
 					width,
 				);
+				if (pending) {
+					const steps = phase < label.length ? 1 : cycle - phase;
+					delays.set(stripAnsi(summary).trim(), animate ? steps * 180 - (now % 180) : 1000);
+					pendingDetails ||= open;
+				}
 				visible.push(
 					new MouseRegion(new Text(summary, 0, 0), (event) => {
 						if (event.type !== "click" || event.button !== "left") return undefined;
@@ -206,14 +239,7 @@ export class ToolActivityContainer extends Container {
 			}
 		}
 		flush();
-		// Layout also renders scrollback. Check the committed screen before arming one frame.
-		if (runningLabels.length)
-			queueMicrotask(() => {
-				clearTimeout(this.frame);
-				if (this.screenLines?.().some((line) => runningLabels.some((label) => stripAnsi(line).includes(label)))) {
-					this.frame = setTimeout(this.requestRender, 100).unref();
-				}
-			});
+		schedule();
 		this.groups = groups;
 		this.children = visible;
 		try {
