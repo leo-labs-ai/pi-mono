@@ -37,6 +37,7 @@ export class ToolActivityContainer extends Container {
 
 	/** Moves keyboard focus to the next or previous call. The first move opens the newest group; moving past either end collapses it. */
 	moveFocus(step: 1 | -1): void {
+		if (this.isExpanded()) return;
 		const focused = this.focus && this.groups.find((group) => group[0] === this.focus?.head);
 		if (!this.focus || !focused) {
 			const group = this.groups.at(-1);
@@ -57,6 +58,7 @@ export class ToolActivityContainer extends Container {
 
 	/** Expands or collapses only the focused call. */
 	toggleFocused(): void {
+		if (this.isExpanded()) return;
 		const tool = this.focus && this.groups.find((group) => group[0] === this.focus?.head)?.[this.focus.index];
 		if (!tool) return;
 		tool.setExpanded(!tool.isExpanded());

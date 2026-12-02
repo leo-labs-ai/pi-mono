@@ -133,4 +133,18 @@ describe("ToolActivityContainer", () => {
 		expect(text(container)).toContain("Ran 2 tools");
 		expect(text(container)).not.toContain("alpha.txt");
 	});
+
+	test("keyboard focus keys do nothing while all calls are expanded", () => {
+		const { container, setExpanded } = createGroup();
+		text(container);
+		container.moveFocus(1);
+		text(container);
+		setExpanded(true);
+		text(container);
+
+		container.toggleFocused();
+		container.moveFocus(1);
+		expect(text(container)).toContain("ALPHA-BODY");
+		expect(text(container)).toContain("BETA-BODY");
+	});
 });
