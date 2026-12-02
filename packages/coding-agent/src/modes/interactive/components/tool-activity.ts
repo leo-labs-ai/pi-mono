@@ -49,6 +49,19 @@ export class ToolActivityContainer extends Container {
 		return exact >= 0 ? exact : stops.findIndex((stop) => stop.tool === focus.tool && stop.call === undefined);
 	}
 
+	/** Moves focus to the parent call when its focused nested call left the preview, so repeated keys act on the row shown as focused. */
+	private reconcileFocus(): void {
+		const group = this.focus && this.groups.find((candidate) => candidate[0] === this.focus?.head);
+		if (!this.focus || !group || !this.focus.call) return;
+		if (
+			!ToolActivityContainer.stops(group).some(
+				(stop) => stop.tool === this.focus?.tool && stop.call === this.focus.call,
+			)
+		) {
+			this.focus = { head: this.focus.head, tool: this.focus.tool };
+		}
+	}
+
 	/** Shows the focus on the nested call row, and nowhere else. */
 	private markFocus(): void {
 		const group = this.focus && this.groups.find((candidate) => candidate[0] === this.focus?.head);
@@ -60,6 +73,7 @@ export class ToolActivityContainer extends Container {
 	/** Moves keyboard focus to the next or previous call. The first move opens the newest group; moving past either end collapses it. */
 	moveFocus(step: 1 | -1): void {
 		if (this.isExpanded()) return;
+		this.reconcileFocus();
 		const focused = this.focus && this.groups.find((group) => group[0] === this.focus?.head);
 		if (!this.focus || !focused) {
 			const group = this.groups.at(-1);
@@ -85,6 +99,7 @@ export class ToolActivityContainer extends Container {
 	/** Expands or collapses only the focused call or nested call. */
 	toggleFocused(): void {
 		if (this.isExpanded()) return;
+		this.reconcileFocus();
 		const group = this.focus && this.groups.find((candidate) => candidate[0] === this.focus?.head);
 		const stops = group ? ToolActivityContainer.stops(group) : [];
 		const stop = this.focus ? stops[ToolActivityContainer.locate(stops, this.focus)] : undefined;

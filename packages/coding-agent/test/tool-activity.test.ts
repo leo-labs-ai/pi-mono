@@ -250,4 +250,16 @@ describe("ToolActivityContainer nested Code Mode calls", () => {
 		expect(shown).not.toContain("TAILE");
 		expect(shown).not.toContain("TAILC");
 	});
+
+	test("repeated toggles act on the parent once its focused nested call left the preview", () => {
+		const names = Array.from({ length: 9 }, (_, index) => String.fromCharCode(65 + index));
+		const container = createRun(names);
+		text(container);
+		for (let step = 0; step < 2; step++) container.moveFocus(1);
+		container.setCalls(container.nestedCalls([...names, "J"]));
+		container.toggleFocused();
+		expect(text(container)).toContain("TAILB");
+		container.toggleFocused();
+		expect(text(container)).not.toContain("TAILB");
+	});
 });
