@@ -85,6 +85,7 @@ import {
 	generateBranchSummary,
 	prepareCompaction,
 	shouldCompact,
+	SPLIT_TURN_CONTINUE_INSTRUCTION,
 } from "./compaction/index.ts";
 import { DEFAULT_THINKING_LEVEL, THINKING_LEVEL_OPTIONS } from "./defaults.ts";
 import { exportSessionToHtml, type ToolHtmlRenderer } from "./export-html/index.ts";
@@ -496,6 +497,7 @@ export class AgentSession {
 	 * retry is routed with it as `failed`, since the context no longer contains it.
 	 */
 	private _failedResponse: AssistantMessage | undefined;
+	private _resumesSplitTurn = false;
 
 	// Bash execution state
 	private readonly _bashAbortControllers = new Set<AbortController>();
@@ -935,6 +937,15 @@ export class AgentSession {
 		return { ...context, messages: this.sessionManager.buildSessionProjection().messages };
 	}
 
+	private _withSplitTurnInstruction(context: AgentContext): AgentContext {
+		if (!this._resumesSplitTurn) return context;
+		this._resumesSplitTurn = false;
+		const summary = context.messages.findLast((message) => message.role === "compactionSummary");
+		if (!summary) return context;
+		const resumed = { ...summary, summary: `${summary.summary}\n\n${SPLIT_TURN_CONTINUE_INSTRUCTION}` };
+		return { ...context, messages: context.messages.map((message) => (message === summary ? resumed : message)) };
+	}
+
 	private _installAgentRequestProjection(): void {
 		const previousPrepareRequest = this.agent.prepareRequest;
 		this.agent.prepareRequest = async (request, signal) => {
@@ -962,7 +973,9 @@ export class AgentSession {
 			let { previous, context, projection } = await prepare();
 			const model = previous?.model ?? this.agent.state.model;
 			const thinkingLevel = previous?.thinkingLevel ?? this.agent.state.thinkingLevel;
-			if (!isVirtualModel(model)) return { ...previous, context, model, thinkingLevel };
+			if (!isVirtualModel(model)) {
+				return { ...previous, context: this._withSplitTurnInstruction(context), model, thinkingLevel };
+			}
 
 			// The selection stays in agent state; only this request uses the routed model. A routing
 			// failure rejects, which ends the run with an error response. Only messages the user wrote
@@ -993,7 +1006,12 @@ export class AgentSession {
 				await this._runAutoCompaction("threshold", false, continuesTurn);
 				({ previous, context } = await prepare());
 			}
-			return { ...previous, context, model: route.model, thinkingLevel: route.thinkingLevel };
+			return {
+				...previous,
+				context: this._withSplitTurnInstruction(context),
+				model: route.model,
+				thinkingLevel: route.thinkingLevel,
+			};
 		};
 	}
 
@@ -1265,6 +1283,8 @@ export class AgentSession {
 		// An abort requested while the run was starting, e.g. during before_agent_start, stops it
 		// here. agent_start is awaited before the first request.
 		if (event.type === "agent_start" && this._agentRunAbortRequested) this.agent.abort();
+		// An abort or a failed request hook can leave the instruction unused.
+		if (event.type === "agent_end") this._resumesSplitTurn = false;
 		// Record the calls a tool made through ctx.executeTool() and their usage on its result message.
 		if (this._nestedToolCalls) {
 			if (event.type === "message_start" && event.message.role === "toolResult") {
@@ -3061,7 +3081,6 @@ export class AgentSession {
 		customInstructions: string | undefined,
 		signal: AbortSignal,
 		reason: "manual" | "threshold" | "overflow",
-		continuesTurn: boolean,
 	): Promise<CompactionResult> {
 		// Resolve the request only when Pi summarizes itself: routing may call models or fail.
 		const request = await this._getSummarizationRequestAuth(model, signal);
@@ -3092,7 +3111,6 @@ export class AgentSession {
 			// ID. This is the ID the main loop sends on every turn (`Agent.sessionId`).
 			this.agent.sessionId,
 			cacheSafeContext,
-			continuesTurn,
 		);
 	}
 
@@ -3187,7 +3205,6 @@ export class AgentSession {
 					customInstructions,
 					this._compactionAbortController.signal,
 					"manual",
-					false,
 				);
 				summary = result.summary;
 				firstKeptEntryId = result.firstKeptEntryId;
@@ -3457,7 +3474,7 @@ export class AgentSession {
 	 * @param reason Automatic trigger selected by `_checkCompaction()`
 	 * @param willRetry Whether to continue the interrupted turn after overflow compaction
 	 * @param continuesTurn Whether the agent loop sends the next request for the same turn right after
-	 *   this compaction, so a split turn's summary ends with an instruction to continue
+	 *   this compaction, so that request can carry a one-time instruction to continue
 	 * @returns Whether the post-run loop should call `agent.continue()`
 	 */
 	private async _runAutoCompaction(
@@ -3535,7 +3552,6 @@ export class AgentSession {
 					undefined,
 					abortController.signal,
 					reason,
-					continuesTurn,
 				);
 				summary = compactResult.summary;
 				firstKeptEntryId = compactResult.firstKeptEntryId;
@@ -3581,6 +3597,13 @@ export class AgentSession {
 				usage,
 				details,
 			};
+			// Session history and future compaction requests must only see the plain summary.
+			this._resumesSplitTurn =
+				!fromExtension &&
+				continuesTurn &&
+				preparation.isSplitTurn &&
+				!preparation.splitsEarlierTurn &&
+				preparation.turnPrefixMessages.length > 0;
 			this._emit({ type: "compaction_end", reason, result, aborted: false, willRetry });
 
 			if (willRetry) return true;

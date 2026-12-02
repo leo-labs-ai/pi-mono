@@ -296,7 +296,7 @@ describe("AgentSession virtual models", () => {
 				.flatMap((entry) => (entry.type === "compaction" ? [entry.summary] : []));
 			expect(summary).toContain("**Turn Context (split turn):**");
 			const end = "Continue it now from this summary and the messages after it; do not stop to report progress.";
-			expect(summary.endsWith(end)).toBe(!terminate);
+			expect(summary).not.toContain(end);
 			if (terminate) {
 				expect(resumedRequest).not.toContain(end);
 				expect(resumedRequest).toContain("Start a new task.");

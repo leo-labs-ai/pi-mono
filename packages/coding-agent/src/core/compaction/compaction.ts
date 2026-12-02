@@ -1151,7 +1151,7 @@ ${SNAPSHOT_AND_DECISION_RULES}`;
  * model resumes mid-turn with a checkpoint where its own earlier work was; without an explicit
  * instruction it often answers with a status report and ends the turn instead of continuing.
  */
-const SPLIT_TURN_CONTINUE_INSTRUCTION =
+export const SPLIT_TURN_CONTINUE_INSTRUCTION =
 	"This compaction ran automatically in the middle of your turn. The task is not finished. Continue it now from this summary and the messages after it; do not stop to report progress.";
 
 /**

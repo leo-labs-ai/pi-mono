@@ -594,7 +594,11 @@ describe("AgentSession actionable boundaries", () => {
 		harness.session.refreshContext();
 		const runAutoCompaction = vi.spyOn(
 			harness.session as unknown as {
-				_runAutoCompaction: (reason: "overflow" | "threshold", willRetry: boolean) => Promise<boolean>;
+				_runAutoCompaction: (
+					reason: "overflow" | "threshold",
+					willRetry: boolean,
+					continuesTurn: boolean,
+				) => Promise<boolean>;
 			},
 			"_runAutoCompaction",
 		);

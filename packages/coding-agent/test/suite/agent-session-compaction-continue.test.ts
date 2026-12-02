@@ -56,16 +56,18 @@ describe("AgentSession split-turn compaction continue instruction", () => {
 		}
 	});
 
-	it.each([false, true])(
-		"adds the threshold continuation hint only if the tool did not terminate: %s",
-		async (terminate) => {
+	it.each(["resume", "follow-up", "steering"])(
+		"sends the threshold compaction hint only when the agent resumes the interrupted turn: %s",
+		async (next) => {
+			const terminate = next !== "resume";
 			const largeTool: AgentTool = {
 				name: "large_result",
 				label: "Large result",
 				description: "Returns enough content to cross the compaction threshold",
 				parameters: Type.Object({}),
 				execute: async () => {
-					if (terminate) await harness.session.followUp("start a new task");
+					if (next === "steering") await harness.session.steer("start a new task");
+					if (next === "follow-up") await harness.session.followUp("start a new task");
 					return {
 						content: [{ type: "text", text: `large-tool-result:${"x".repeat(16000)}` }],
 						details: {},
@@ -82,6 +84,8 @@ describe("AgentSession split-turn compaction continue instruction", () => {
 			});
 			harnesses.push(harness);
 			let resumedRequest = "";
+			let nextPromptRequest = "";
+			let secondSummaryRequest = "";
 			harness.setResponses([
 				fauxAssistantMessage(`old-history:${"a".repeat(6000)}`),
 				fauxAssistantMessage(`recent-history:${"b".repeat(6000)}`),
@@ -92,6 +96,14 @@ describe("AgentSession split-turn compaction continue instruction", () => {
 					resumedRequest = JSON.stringify(context.messages);
 					return fauxAssistantMessage("finished after compaction");
 				},
+				(context) => {
+					nextPromptRequest = JSON.stringify(context.messages);
+					return fauxAssistantMessage("answered the next prompt");
+				},
+				(context) => {
+					secondSummaryRequest = JSON.stringify(context.messages);
+					return fauxAssistantMessage("## Goal\nSecond checkpoint");
+				},
 			]);
 
 			await harness.session.prompt("seed old history");
@@ -101,7 +113,7 @@ describe("AgentSession split-turn compaction continue instruction", () => {
 			expect(harness.eventsOfType("compaction_end")).toMatchObject([{ reason: "threshold", willRetry: false }]);
 			const [summary] = storedSummaries(harness);
 			expect(summary).toContain("**Turn Context (split turn):**");
-			expect(summary.endsWith(CONTINUE_INSTRUCTION)).toBe(!terminate);
+			expect.soft(summary).not.toContain(CONTINUE_INSTRUCTION);
 			if (terminate) {
 				expect(resumedRequest).not.toContain(CONTINUE_INSTRUCTION);
 				expect(resumedRequest).toContain("start a new task");
@@ -111,6 +123,18 @@ describe("AgentSession split-turn compaction continue instruction", () => {
 			expect(resumedRequest).toContain("large-tool-result");
 			expect(harness.session.getLastAssistantText()).toBe("finished after compaction");
 			expect(harness.faux.state.callCount).toBe(6);
+
+			if (!terminate) {
+				await harness.session.prompt("a new question");
+				expect(harness.eventsOfType("compaction_end")).toHaveLength(1);
+				expect(nextPromptRequest).toContain("Summary of the earlier turns");
+				expect.soft(nextPromptRequest).not.toContain(CONTINUE_INSTRUCTION);
+
+				const second = await harness.session.compact();
+				expect(secondSummaryRequest).toContain("Summary of the earlier turns");
+				expect(secondSummaryRequest).not.toContain(CONTINUE_INSTRUCTION);
+				expect(second.summary).not.toContain(CONTINUE_INSTRUCTION);
+			}
 		},
 	);
 
@@ -161,7 +185,7 @@ describe("AgentSession split-turn compaction continue instruction", () => {
 		expect(harness.session.getLastAssistantText()).toBe("answered next prompt");
 	});
 
-	it("ends the summary with the instruction when overflow recovery retries the turn", async () => {
+	it("sends the instruction only in the overflow retry request", async () => {
 		const harness = await createHarness({
 			models: [{ id: "faux-1", contextWindow: 1000, maxTokens: 100 }],
 			settings: { compaction: { enabled: true, reserveTokens: 0, keepRecentTokens: 1 } },
@@ -182,7 +206,7 @@ describe("AgentSession split-turn compaction continue instruction", () => {
 		expect(harness.eventsOfType("compaction_end")).toMatchObject([{ reason: "overflow", willRetry: true }]);
 		const [summary] = storedSummaries(harness);
 		expect(summary).toContain("**Turn Context (split turn):**");
-		expect(summary.endsWith(CONTINUE_INSTRUCTION)).toBe(true);
+		expect(summary).not.toContain(CONTINUE_INSTRUCTION);
 		expect(resumedRequest).toContain(CONTINUE_INSTRUCTION);
 		expect(harness.session.getLastAssistantText()).toBe("completed response");
 		expect(harness.faux.state.callCount).toBe(3);
