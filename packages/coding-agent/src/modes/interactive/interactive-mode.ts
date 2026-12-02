@@ -664,6 +664,7 @@ export class InteractiveMode {
 		this.chatContainer = new ToolActivityContainer(
 			() => this.toolOutputExpanded,
 			() => this.ui.requestRender(),
+			() => this.renderer.getScreenLines(),
 		);
 		this.documentContainer = new Container();
 		this.documentContainer.addChild(this.headerContainer);

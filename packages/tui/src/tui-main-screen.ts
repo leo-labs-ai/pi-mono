@@ -127,6 +127,11 @@ export interface TuiMainScreenRenderState {
 export class TuiMainScreen extends TuiBase implements TUI {
 	readonly mode = "regular" as const;
 	private previousLines: string[] = [];
+
+	/** The visible rows from the last frame, excluding scrollback. */
+	getScreenLines(): string[] {
+		return this.previousLines.slice(-this.terminal.rows);
+	}
 	private previousKittyImageIds = new Set<number>();
 	private previousWidth = 0;
 	private previousHeight = 0;

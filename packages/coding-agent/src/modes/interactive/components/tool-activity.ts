@@ -1,7 +1,8 @@
-import { type Component, Container, MouseRegion, Text } from "@leo-labs-ai/pi-tui";
+import { type Component, Container, MouseRegion, Text, truncateToWidth } from "@leo-labs-ai/pi-tui";
+import { formatToolDuration } from "../../../core/tools/render-utils.ts";
+import { stripAnsi } from "../../../utils/ansi.ts";
 import { theme } from "../theme/theme.ts";
 import { AssistantMessageComponent } from "./assistant-message.ts";
-import { keyHint } from "./keybinding-hints.ts";
 import { ToolExecutionComponent } from "./tool-execution.ts";
 
 const searchLabels = ["search", "searches"] as const;
@@ -29,8 +30,12 @@ export class ToolActivityContainer extends Container {
 	// Groups as of the last render, oldest first. The keyboard acts on these.
 	private groups: ToolExecutionComponent[][] = [];
 
-	constructor(isExpanded: () => boolean, requestRender: () => void) {
+	private readonly screenLines?: () => string[];
+	private frame?: NodeJS.Timeout;
+
+	constructor(isExpanded: () => boolean, requestRender: () => void, screenLines?: () => string[]) {
 		super();
+		this.screenLines = screenLines;
 		this.isExpanded = isExpanded;
 		this.requestRender = requestRender;
 	}
@@ -110,7 +115,15 @@ export class ToolActivityContainer extends Container {
 	}
 
 	override render(width: number): string[] {
+		clearTimeout(this.frame);
 		if (this.isExpanded()) return super.render(width);
+		const animate =
+			this.screenLines &&
+			process.stdout.isTTY &&
+			process.env.NO_COLOR === undefined &&
+			process.env.TERM !== "dumb" &&
+			process.env.REDUCE_MOTION !== "1";
+		const runningLabels: string[] = [];
 		const transcript = this.children;
 		const visible: Component[] = [];
 		const groups: ToolExecutionComponent[][] = [];
@@ -142,12 +155,20 @@ export class ToolActivityContainer extends Container {
 				const head = run[0].tool;
 				groups.push(run.map(({ tool }) => tool));
 				const open = this.openRuns.has(head);
-				const hint = open
-					? `click to collapse · ${keyHint("app.tools.next", "next call")} · ${keyHint("app.tools.previous", "previous")} · ${keyHint("app.tools.toggleCall", "expand call")}`
-					: `click to open · ${keyHint("app.tools.next", "open group")} · ${keyHint("app.tools.expand", "expand all")}`;
-				const summary = `${open ? "▾" : "▸"} ${label} · ${parts.join(", ")} · ${hint}`;
+				const phase = Math.floor(Date.now() / 100) % 20;
+				const status =
+					pending && animate
+						? [...label].map((ch, i) => theme.fg(i === phase ? "accent" : "muted", ch)).join("")
+						: label;
+				const duration = run.reduce((sum, { activity }) => sum + (activity.durationMs ?? 0), 0);
+				const prefix = `${open ? "▾" : "▸"} ${status}`;
+				if (pending && animate) runningLabels.push(`${open ? "▾" : "▸"} ${label} ·`);
+				const summary = truncateToWidth(
+					`${prefix} · ${run.some(({ activity }) => activity.durationMs !== undefined) ? formatToolDuration(duration) : "—"} · ${parts.join(", ")}`,
+					width,
+				);
 				visible.push(
-					new MouseRegion(new Text(summary, 1, 1), (event) => {
+					new MouseRegion(new Text(summary, 0, 0), (event) => {
 						if (event.type !== "click" || event.button !== "left") return undefined;
 						if (this.openRuns.delete(head)) {
 							if (this.focus?.head === head) this.focus = undefined;
@@ -185,6 +206,14 @@ export class ToolActivityContainer extends Container {
 			}
 		}
 		flush();
+		// Layout also renders scrollback. Check the committed screen before arming one frame.
+		if (runningLabels.length)
+			queueMicrotask(() => {
+				clearTimeout(this.frame);
+				if (this.screenLines?.().some((line) => runningLabels.some((label) => stripAnsi(line).includes(label)))) {
+					this.frame = setTimeout(this.requestRender, 100).unref();
+				}
+			});
 		this.groups = groups;
 		this.children = visible;
 		try {

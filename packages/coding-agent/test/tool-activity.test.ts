@@ -1,5 +1,5 @@
 import type { TUI, TuiMouseEvent } from "@leo-labs-ai/pi-tui";
-import { beforeAll, describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test, vi } from "vitest";
 import { createReadToolDefinition } from "../src/core/tools/read.ts";
 import { codemodeRenderers } from "../src/extensions/codemode/renderer.ts";
 import { ToolActivityContainer } from "../src/modes/interactive/components/tool-activity.ts";
@@ -164,7 +164,7 @@ describe("ToolActivityContainer nested Code Mode calls", () => {
 			durationMs: 5,
 		}));
 
-	function createRun(names = ["A", "B", "C"]) {
+	function createRun(names = ["A", "B", "C"], running = false) {
 		const calls = nestedCalls(names);
 		const tool = new ToolExecutionComponent(
 			"codemode",
@@ -180,7 +180,7 @@ describe("ToolActivityContainer nested Code Mode calls", () => {
 				{ content: [{ type: "text", text: "done" }], details: { calls: list }, isError: false },
 				false,
 			);
-		setCalls(calls);
+		if (!running) setCalls(calls);
 		const container = new ToolActivityContainer(
 			() => false,
 			() => {},
@@ -188,6 +188,69 @@ describe("ToolActivityContainer nested Code Mode calls", () => {
 		container.addChild(tool);
 		return Object.assign(container, { setCalls, nestedCalls });
 	}
+
+	// #710: the group opens, but the script title ignored clicks until the first result.
+	test("opens a running script before its first result", () => {
+		const container = createRun([], true);
+		clickRow(container, "Running 1 tool");
+		clickRow(container, "codemode");
+		expect((container.children[0] as ToolExecutionComponent).isExpanded()).toBe(true);
+	});
+
+	test("only a visible running label schedules another frame", async () => {
+		vi.useFakeTimers();
+		const tty = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
+		try {
+			Object.defineProperty(process.stdout, "isTTY", { configurable: true, value: true });
+			vi.stubEnv("NO_COLOR", undefined);
+			vi.stubEnv("TERM", "xterm");
+			vi.stubEnv("REDUCE_MOTION", "0");
+			let screen: string[] = [];
+			const draw = vi.fn();
+			const container = new ToolActivityContainer(
+				() => false,
+				draw,
+				() => screen,
+			);
+			const run = createRun([], true);
+			container.addChild(run.children[0]);
+			vi.setSystemTime(0);
+			screen = container.render(WIDTH);
+			await Promise.resolve();
+			vi.advanceTimersByTime(100);
+			expect(draw).toHaveBeenCalledTimes(1);
+			const second = container.render(WIDTH);
+			expect(second).not.toEqual(screen);
+			expect(second.map(stripAnsi)).toEqual(screen.map(stripAnsi));
+			screen = [];
+			await Promise.resolve();
+			expect(vi.getTimerCount()).toBe(0);
+			vi.stubEnv("REDUCE_MOTION", "1");
+			screen = container.render(WIDTH);
+			await Promise.resolve();
+			expect(vi.getTimerCount()).toBe(0);
+			run.setCalls([]);
+			vi.stubEnv("REDUCE_MOTION", "0");
+			screen = container.render(WIDTH);
+			await Promise.resolve();
+			expect(vi.getTimerCount()).toBe(0);
+		} finally {
+			if (tty) Object.defineProperty(process.stdout, "isTTY", tty);
+			else Reflect.deleteProperty(process.stdout, "isTTY");
+			vi.unstubAllEnvs();
+			vi.useRealTimers();
+		}
+	});
+
+	test("collapses even a short run to one row at wide and narrow widths", () => {
+		const container = createRun();
+		expect(container.render(WIDTH).map((line) => stripAnsi(line).trim())).toEqual([
+			"▸ Ran 1 tool · — · 1 Code Mode run, 3 reads",
+		]);
+		expect(container.render(18)).toHaveLength(1);
+		clickRow(container, "Ran 1 tool");
+		expect(text(container)).toContain("/tmp/A");
+	});
 
 	test("keyboard opens one nested call, then a sibling, and collapses the first", () => {
 		const container = createRun();

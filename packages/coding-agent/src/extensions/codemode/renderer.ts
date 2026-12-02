@@ -112,7 +112,7 @@ export const codemodeRenderers: Pick<
 		return component;
 	},
 	renderResult(result, options, theme, context) {
-		const timerText = toolTimerText(context, options.isPartial);
+		const timerText = toolTimerText(context, options.isPartial, false);
 		const component = (context.lastComponent as Container | undefined) ?? new Container();
 		component.clear();
 		const calls = result.details?.calls ?? [];
