@@ -1,0 +1,56 @@
+{
+  "recipe": 1,
+  "blocks": [
+    {
+      "type": "text",
+      "md": "Pi now sends the continue instruction only when work resumes after compaction. It is not saved or repeated to later requests."
+    },
+    {
+      "type": "text",
+      "md": "Before: the focused compaction suite detects the stale instruction on the approved PR head."
+    },
+    {
+      "type": "code",
+      "lang": "text",
+      "text": " Test Files  1 failed (1)\n      Tests  2 failed | 5 passed (7)"
+    },
+    {
+      "type": "text",
+      "md": "After: the same suite passes, including when a terminating tool is followed by a steering message."
+    },
+    {
+      "type": "code",
+      "lang": "text",
+      "text": " Test Files  1 passed (1)\n      Tests  7 passed (7)"
+    },
+    {
+      "type": "text",
+      "md": "The focused coding-agent tests pass."
+    },
+    {
+      "type": "code",
+      "lang": "text",
+      "text": " Test Files  9 passed (9)\n      Tests  125 passed (125)"
+    },
+    {
+      "type": "text",
+      "md": "The agent loop tests pass."
+    },
+    {
+      "type": "code",
+      "lang": "text",
+      "text": " Test Files  1 passed (1)\n      Tests  38 passed (38)"
+    },
+    {
+      "type": "heading",
+      "text": "Not proven"
+    },
+    {
+      "type": "list",
+      "items": [
+        "Live model behavior; the regression tests inspect requests sent to the faux provider.",
+        "Full build or CI for this local commit."
+      ]
+    }
+  ]
+}

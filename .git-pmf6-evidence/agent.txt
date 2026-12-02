@@ -1,0 +1,10 @@
+
+ RUN  v4.1.12 /Users/luke/.local/share/shepherdr/worktrees/pi-mono-fork/task-6-fix-opus-review-findings-on-pi-mono-640/packages/agent
+
+······································
+
+ Test Files  1 passed (1)
+      Tests  38 passed (38)
+   Start at  10:25:39
+   Duration  972ms (transform 417ms, setup 0ms, import 499ms, tests 342ms, environment 0ms)
+
