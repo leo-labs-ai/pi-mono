@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+	type CodemodeOutputItem,
 	CodemodeSandbox,
 	type CodemodeSandboxBase,
 	type CodemodeSandboxBaseOptions,
@@ -10,6 +11,8 @@ import {
 	loadQuickJSWasm,
 	MAX_OUTPUT_CHARS,
 	MAX_OUTPUT_ITEMS,
+	MAX_STORE_TOTAL_CHARS,
+	MAX_STORE_VALUE_CHARS,
 	RemoteCodemodeSandbox,
 	serveCodemodeRemote,
 } from "../src/index.ts";
@@ -57,6 +60,12 @@ afterEach(async () => {
 });
 
 const echo: CodemodeTool = { name: "echo", execute: (args) => args };
+
+/** Text of the console item that reports a skipped `store()` write. */
+function storeWarning(output: readonly CodemodeOutputItem[]): string | undefined {
+	const item = output.find((entry) => entry.type === "text" && entry.console);
+	return item?.type === "text" ? item.text : undefined;
+}
 
 // Base64 of the leading bytes of each format. image() only inspects the signature.
 const PNG = "iVBORw0KGgo=";
@@ -555,31 +564,80 @@ describe.each(Object.keys(BACKENDS))("%s backend", (name) => {
 			expect(result).toMatchObject({ ok: true, value: [1, 1], storeWrites: { set: { kept: { b: 1 } } } });
 		});
 
-		it("rejects invalid keys, values, and oversized writes inside the script", async () => {
+		it("rejects invalid keys and values inside the script", async () => {
 			const sandbox = createSandbox();
 			const result = await sandbox.execute(`
 				const attempt = (fn) => { try { fn(); return "ok"; } catch (error) { return error.name; } };
-				return [
-					attempt(() => store(1, "x")),
-					attempt(() => load({})),
-					attempt(() => store("fn", () => 1)),
-					attempt(() => store("big", "x".repeat(300 * 1024))),
-					attempt(() => { for (let i = 0; i < 8; i++) store("k" + i, "x".repeat(200 * 1024)); }),
-				];
+				return [attempt(() => store(1, "x")), attempt(() => load({})), attempt(() => store("fn", () => 1))];
 			`);
-			expect(result).toMatchObject({
-				ok: true,
-				value: ["TypeError", "TypeError", "TypeError", "RangeError", "RangeError"],
-			});
+			expect(result).toMatchObject({ ok: true, value: ["TypeError", "TypeError", "TypeError"] });
 		});
 
-		it("explains oversized writes", async () => {
+		// leo-labs-ai/pi-mono#692: a write over a limit threw, so the script failed and lost its other results.
+		it("skips an oversized value with a warning and keeps the script running", async () => {
 			const sandbox = createSandbox();
-			const result = await sandbox.execute(`store("img", "x".repeat(300 * 1024));`);
-			expect(result.ok).toBe(false);
-			if (result.ok) return;
-			expect(result.error.message).toContain('store("img") value has 307202 characters of JSON');
-			expect(result.error.message).toContain("Show images with image()");
+			const result = await sandbox.execute(
+				`const saved = store("img", "x".repeat(300 * 1024));
+				store("small", 1);
+				text("after");
+				return [saved, load("img")];`,
+				{ store: { img: "old" } },
+			);
+			expect(result).toMatchObject({
+				ok: true,
+				value: [false, "old"],
+				storeWrites: { set: { small: 1 }, delete: [] },
+			});
+			expect(result.output.at(-1)).toEqual({ type: "text", text: "after" });
+			const message = storeWarning(result.output);
+			expect(message).toContain(
+				`store("img") was not saved: its value has 307202 characters of JSON, more than the limit of ${MAX_STORE_VALUE_CHARS} per value.`,
+			);
+			expect(message).toContain("The key keeps its earlier value.");
+			expect(message).toContain("Show images with image()");
+		});
+
+		// leo-labs-ai/pi-mono#692: the store fills across calls; the 5th 250k value used to fail the whole script.
+		it("skips a write to a full store and names the key, its size, and the largest keys", async () => {
+			const sandbox = createSandbox([echo]);
+			const store: Record<string, unknown> = {};
+			for (let i = 1; i <= 4; i++) {
+				const result = await sandbox.execute(`return store("k${i}", "x".repeat(250000));`, { store });
+				expect(result).toMatchObject({ ok: true, value: true });
+				if (result.ok) Object.assign(store, result.storeWrites.set);
+			}
+			const result = await sandbox.execute(
+				`const results = await Promise.allSettled([tools.echo("done")]);
+				const saved = store("k5", "x".repeat(250000));
+				text(results[0].value);
+				return saved;`,
+				{ store },
+			);
+			expect(result).toMatchObject({ ok: true, value: false, storeWrites: { set: {}, delete: [] } });
+			expect(result.output.at(-1)).toEqual({ type: "text", text: "done" });
+			const message = storeWarning(result.output);
+			expect(message).toContain('store("k5") was not saved: the store is full. The value has 250002 characters');
+			expect(message).toContain(`already use 1000016 of ${MAX_STORE_TOTAL_CHARS} characters`);
+			expect(message).toContain('Largest keys: "k1" (250004), "k2" (250004), "k3" (250004), "k4" (250004).');
+			expect(message).toContain("store(key, undefined)");
+		});
+
+		it("lists at most five largest keys, biggest first", async () => {
+			const sandbox = createSandbox();
+			const result = await sandbox.execute(`
+				for (let i = 1; i <= 7; i++) store("k" + i, "x".repeat(i * 30000));
+				return store("last", "x".repeat(250000));
+			`);
+			expect(result).toMatchObject({ ok: true, value: false });
+			expect(storeWarning(result.output)).toContain(
+				'Largest keys: "k7" (210004), "k6" (180004), "k5" (150004), "k4" (120004), "k3" (90004).',
+			);
+		});
+
+		it("returns true for saved writes and deletions", async () => {
+			const sandbox = createSandbox();
+			const result = await sandbox.execute(`return [store("a", 1), store("a", undefined)];`);
+			expect(result).toMatchObject({ ok: true, value: [true, true] });
 		});
 
 		it("reserves the store and load names", () => {
