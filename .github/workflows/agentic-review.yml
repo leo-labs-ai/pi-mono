@@ -13,20 +13,19 @@ name: Agentic PR Review
 #     (GitHub Packages) still provides the pipeline scripts.
 #
 # SECURITY — this uses `pull_request_target`, so it runs with repo secrets and a
-# writable token, and (in the review job) checks out PR HEAD code. That is unsafe
-# for untrusted contributors. Mitigation: the `review` job runs ONLY when the PR
+# token that can post reviews. The review job checks out PR HEAD code, which is
+# unsafe for untrusted contributors. The `review` job only runs when the PR
 # author has collaborator write+ access (the `authorized` gate). Forks from
-# non-collaborators never reach it. Collaborator fork PRs run in advisory mode
-# (no commits/issues — we can't push to a fork head branch anyway).
+# non-collaborators never reach it. The review proposes fixes without pushing:
+# a push would move the PR away from the commit that earned its checks.
 
 on:
   pull_request_target:
     types: [opened, synchronize, reopened]
 
 permissions:
-  contents: write       # push autofix commits to same-repo PR branches
+  contents: read
   pull-requests: write  # post the review + inline comments
-  issues: write         # code-craft-pr files Tier-3 issues
   packages: read        # @leo-labs-ai/pi-* plus @valkyriweb/agentic-review from GitHub Packages
 
 concurrency:
@@ -38,7 +37,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       should_run: ${{ steps.scope.outputs.should_run }}
-      advisory_only: ${{ steps.scope.outputs.advisory_only }}
       authorized: ${{ steps.auth.outputs.authorized }}
     steps:
       - name: Authorize author (collaborator write+)
@@ -57,14 +55,12 @@ jobs:
             } catch { /* not a collaborator */ }
             core.setOutput('authorized', ['admin', 'maintain', 'write'].includes(perm) ? 'true' : 'false');
 
-      - name: Decide scope (code changed? fork?)
+      - name: Decide scope (code changed?)
         id: scope
         uses: actions/github-script@v9
         with:
           script: |
             const pr = context.payload.pull_request;
-            // Fork PRs degrade to advisory: a base-repo token can't push to a fork head.
-            core.setOutput('advisory_only', pr.head.repo.full_name !== pr.base.repo.full_name ? 'true' : 'false');
             // Skip the changesets "Version Packages" branch.
             if (pr.head.ref === 'changeset-release/main') { core.setOutput('should_run', 'false'); return; }
             // Skip docs-only / version-bump PRs.
@@ -97,6 +93,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-node@v6
         if: env.RUN_REVIEW == 'true'
@@ -159,6 +156,7 @@ jobs:
           repository: valkyriweb/agent-scripts
           path: agent-scripts
           token: ${{ secrets.GH_CLONE_TOKEN }}
+          persist-credentials: false
       # rusty-review (the Correctness engine) lives in the valkyriweb/skills SoT,
       # NOT in agent-scripts. agent-scripts HEAD ships `agent-skills/` (harness
       # system prompts only) and no `skills/rusty-review/`, so the old
@@ -171,6 +169,7 @@ jobs:
           repository: valkyriweb/skills
           path: skills-sot
           token: ${{ secrets.GH_CLONE_TOKEN }}
+          persist-credentials: false
       # Detect the rusty-review engine across the SoT layouts instead of hardcoding
       # one path, and FAIL LOUDLY if it is absent — a missing engine must break the
       # required check, never silently pass as a manual review (issue #318).
@@ -210,6 +209,7 @@ jobs:
           ref: main
           path: my-pi
           token: ${{ secrets.GH_ORG_CLONE_TOKEN }}
+          persist-credentials: false
       - name: Install my-pi workspace deps (extension imports must resolve)
         if: env.RUN_REVIEW == 'true'
         # Source extensions (pi-workflow etc.) import third-party + @valkyriweb
@@ -381,30 +381,23 @@ jobs:
           fi
           echo "boot smoke OK"
 
-      - name: Configure git identity (autofix commits)
-        if: env.RUN_REVIEW == 'true'
-        run: |
-          git config user.name "rusty-review[bot]"
-          git config user.email "rusty-review@users.noreply.github.com"
-
       - name: Run agentic review
         if: env.RUN_REVIEW == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
-          ADVISORY: ${{ needs.gate.outputs.advisory_only }}
         run: |
           mkdir -p /tmp/agentic-review
           AR="$RUNNER_TEMP/ar/node_modules/@valkyriweb/agentic-review"
+          # Advisory mode disables edits; blockPriority still makes P0 findings fail the gate.
           ARGS=$(jq -nc \
             --argjson pr "$PR_NUMBER" \
             --arg base "origin/$BASE_REF" \
             --arg root "$GITHUB_WORKSPACE" \
             --arg rusty "$RUSTY_REVIEW_BIN" \
             --arg poster "$AR/post-review.mjs" \
-            --argjson advisory "$([ "$ADVISORY" = "true" ] && echo true || echo false)" \
-            '{pr:$pr, base:$base, repoRoot:$root, rustyReviewBin:$rusty, posterScript:$poster, advisoryOnly:$advisory, blockPriority:0}')
+            '{pr:$pr, base:$base, repoRoot:$root, rustyReviewBin:$rusty, posterScript:$poster, advisoryOnly:true, blockPriority:0}')
           echo "workflow args: $ARGS"
           # Bound the run: the poster writes result.json before pi's final turn,
           # and pi -p has been seen to linger after printing, so a timeout can't
@@ -412,16 +405,6 @@ jobs:
           timeout 1500 node packages/coding-agent/dist/cli.js -p \
             "Use the Workflow tool to run the workflow at scriptPath \"$AR/pr-review-gate.mjs\" with args $ARGS . Output ONLY the workflow's returned JSON." \
             2>&1 | tee /tmp/agentic-review/pi.log || true
-
-      - name: Push autofix commits (same-repo only)
-        if: env.RUN_REVIEW == 'true' && needs.gate.outputs.advisory_only == 'false'
-        env:
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-        run: |
-          if [ -n "$(git log "origin/$BASE_REF..HEAD" --oneline 2>/dev/null)" ]; then
-            git push origin "HEAD:$HEAD_REF" || echo "nothing to push / push rejected"
-          fi
 
       - name: Enforce gate (fail on P0)
         if: env.RUN_REVIEW == 'true'
