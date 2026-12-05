@@ -1,0 +1,32 @@
+[
+	{
+		"file": "packages/ai/test/retry.test.ts",
+		"kind": "body",
+		"title": "matches HTTP/2 pending stream cancellation: %s",
+		"reason": "Already parametrised with it.each. The callback matches the DNS wording case once the #10379 comment inside the callback is stripped; the table is a different failure class."
+	},
+	{
+		"file": "packages/ai/test/retry.test.ts",
+		"kind": "body",
+		"title": "matches service unavailable wording: %s",
+		"reason": "Already parametrised with it.each. The callback is already the same as the DNS wording case. The #10965 comment is on the it.each table, which is a different failure class."
+	},
+	{
+		"file": "packages/ai/test/retry.test.ts",
+		"kind": "body",
+		"title": "matches node-fetch request failure wording: %s",
+		"reason": "Already parametrised with it.each. The callback is already the same as the DNS wording case. The #10996 comment is on the it.each table, which is a different failure class."
+	},
+	{
+		"file": "packages/ai/test/retry.test.ts",
+		"kind": "body",
+		"title": "matches gateway upstream failure wording: %s",
+		"reason": "Already parametrised with it.each. The callback is already the same as the DNS wording case. The #10920 comment is on the it.each table, which is a different failure class."
+	},
+	{
+		"file": "packages/ai/test/retry.test.ts",
+		"kind": "body",
+		"title": "retries temporary ChatGPT subscription errors: %s",
+		"reason": "Already parametrised with it.each. The callback matches the DNS wording case; the table is a different failure class, and merging them would drop this title."
+	}
+]
