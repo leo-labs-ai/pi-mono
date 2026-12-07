@@ -7,7 +7,7 @@
  * Nested calls are not separate tool rows because they never reach the model as tool calls.
  */
 
-import { Container, Spacer, Text } from "@leo-labs-ai/pi-tui";
+import { Container, MouseRegion, Spacer, Text } from "@leo-labs-ai/pi-tui";
 import type { ToolDefinition } from "../../core/extensions/types.ts";
 import { getTextOutput, replaceTabs, startToolTimer, str, toolTimerText } from "../../core/tools/render-utils.ts";
 import { keyHint } from "../../modes/interactive/components/keybinding-hints.ts";
@@ -22,7 +22,15 @@ const COLLAPSED_ARGS_CHARS = 80;
 const SCRIPT_HEADER = /^Script (completed|failed)\nWall time [\d.]+ seconds\nOutput:\n$/;
 
 /** Renderer state of a codemode row. */
-interface CodemodeRenderState {
+export interface CodemodeRenderState {
+	// Nested calls toggled on their own; the rest follow the row's expansion.
+	openCalls?: Map<string, boolean>;
+	// The nested call the keyboard acts on.
+	focusedCall?: string;
+	// Ids of the nested calls the last render listed, in order; the keyboard walks these.
+	shownCallIds?: string[];
+	// Set by the row's component: toggles one nested call.
+	toggleCall?: (id: string) => void;
 	// Progress, timer ticks and expanding redraw the call, so the row keeps the script's highlighting.
 	scriptHighlighter?: CodeHighlighter;
 }
@@ -54,13 +62,13 @@ function statusIcon(call: CodemodeNestedCall, theme: Theme): string {
 	}
 }
 
-function formatCall(call: CodemodeNestedCall, theme: Theme, expanded: boolean): string {
+function formatCall(call: CodemodeNestedCall, theme: Theme, expanded: boolean, mark: string): string {
 	const args =
 		!expanded && call.args.length > COLLAPSED_ARGS_CHARS
 			? `${call.args.slice(0, COLLAPSED_ARGS_CHARS - 3)}...`
 			: call.args;
 	const duration = formatDuration(call.durationMs);
-	let line = `${statusIcon(call, theme)} ${theme.fg("toolTitle", call.name)}`;
+	let line = `${mark}${statusIcon(call, theme)} ${theme.fg("toolTitle", call.name)}`;
 	if (args) line += ` ${theme.fg("muted", args)}`;
 	if (duration) line += ` ${theme.fg("dim", duration)}`;
 	if (call.cost) line += ` ${theme.fg("dim", formatCost(call.cost))}`;
@@ -104,26 +112,49 @@ export const codemodeRenderers: Pick<
 		return component;
 	},
 	renderResult(result, options, theme, context) {
-		const timerText = toolTimerText(context, options.isPartial);
+		const timerText = toolTimerText(context, options.isPartial, false);
 		const component = (context.lastComponent as Container | undefined) ?? new Container();
 		component.clear();
 		const calls = result.details?.calls ?? [];
+		const state = context.state as CodemodeRenderState;
+		state.shownCallIds = [];
 		if (calls.length > 0) {
 			const shown = options.expanded ? calls : calls.slice(-CALL_PREVIEW_COUNT);
-			const lines = shown.map((call) => formatCall(call, theme, options.expanded));
+			state.shownCallIds = shown.map((call) => call.id);
+			// Each row opens on its own: by click, or by the keyboard through the focused call.
+			const rows = shown.map((call) => {
+				const open = state.openCalls?.get(call.id) ?? options.expanded;
+				// Only the interactive component supplies toggleCall, so other hosts show plain rows.
+				const mark = !state.toggleCall
+					? ""
+					: state.focusedCall === call.id
+						? theme.fg("accent", "› ")
+						: open
+							? "▾ "
+							: "▸ ";
+				return new MouseRegion(new Text(formatCall(call, theme, open, mark), 0, 0), (event) => {
+					if (event.type !== "click" || event.button !== "left" || !state.toggleCall) return undefined;
+					state.toggleCall(call.id);
+					return { handled: true };
+				});
+			});
+			component.addChild(new Spacer(1));
 			if (shown.length < calls.length) {
-				lines.unshift(
-					`${theme.fg("muted", `... (${calls.length - shown.length} earlier calls,`)} ${keyHint("app.tools.expand", "to expand")}${theme.fg("muted", ")")}`,
+				component.addChild(
+					new Text(
+						`${theme.fg("muted", `... (${calls.length - shown.length} earlier calls,`)} ${keyHint("app.tools.expand", "to expand")}${theme.fg("muted", ")")}`,
+						0,
+						0,
+					),
 				);
 			}
+			for (const row of rows) component.addChild(row);
 			// Collapsed rows hide earlier calls, so the total covers every call.
 			const priced = calls.filter((call) => call.cost);
 			if (priced.length > 1) {
 				const total = priced.reduce((sum, call) => sum + (call.cost ?? 0), 0);
-				lines.push(theme.fg("muted", `Model calls: ${formatCost(total)}`));
+				component.addChild(new Text(theme.fg("muted", `Model calls: ${formatCost(total)}`), 0, 0));
 			}
-			component.addChild(new Spacer(1));
-			component.addChild(new Text(lines.join("\n"), 0, 0));
 		}
 
 		// Drop the "Script completed\nWall time ...\nOutput:\n" header. Rejected input (invalid options)

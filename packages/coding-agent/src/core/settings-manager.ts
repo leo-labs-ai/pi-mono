@@ -7,6 +7,7 @@ import { dirname, join } from "path";
 import lockfile from "proper-lockfile";
 import { CONFIG_DIR_NAME, getAgentDir } from "../config.ts";
 import { normalizePath, resolvePath } from "../utils/paths.ts";
+import type { ShellEnvironmentPolicy } from "../utils/shell.ts";
 import { stripBom } from "../utils/text.ts";
 import { DEFAULT_HTTP_IDLE_TIMEOUT_MS, parseHttpIdleTimeoutMs } from "./http-dispatcher.ts";
 import { SETTINGS_DEFAULTS } from "./settings-defaults.ts";
@@ -26,6 +27,7 @@ import type {
 	WarningSettings,
 } from "./settings-schema.ts";
 
+export type { ShellEnvironmentInherit, ShellEnvironmentPolicy } from "../utils/shell.ts";
 export type {
 	BranchSummarySettings,
 	CacheWarmingMode,
@@ -1063,6 +1065,16 @@ export class SettingsManager {
 		this.save();
 	}
 
+	getShellEnvironmentPolicy(): ShellEnvironmentPolicy | undefined {
+		return this.settings.shellEnvironmentPolicy ? structuredClone(this.settings.shellEnvironmentPolicy) : undefined;
+	}
+
+	setShellEnvironmentPolicy(policy: ShellEnvironmentPolicy | undefined): void {
+		this.globalSettings.shellEnvironmentPolicy = policy ? structuredClone(policy) : undefined;
+		this.markModified("shellEnvironmentPolicy");
+		this.save();
+	}
+
 	getNpmCommand(): string[] | undefined {
 		return this.settings.npmCommand ? [...this.settings.npmCommand] : undefined;
 	}
@@ -1289,6 +1301,10 @@ export class SettingsManager {
 		this.globalSettings.terminal.showTerminalProgress = enabled;
 		this.markModified("terminal", "showTerminalProgress");
 		this.save();
+	}
+
+	getReduceMotion(): boolean {
+		return this.settings.reduceMotion ?? false;
 	}
 
 	getTuiMode(): TuiMode {

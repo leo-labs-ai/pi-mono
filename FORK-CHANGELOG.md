@@ -6,6 +6,17 @@ Release numbers track the fork's GitHub Packages releases, versioned in lockstep
 
 ## [Unreleased]
 
+### Shell environment policy & parallel Code Mode store ordering
+
+- **Additive `shellEnvironmentPolicy` subprocess env scrubber.** Added `ShellEnvironmentPolicy` and `filterShellEnv()` in `packages/coding-agent/src/utils/shell.ts` (wired through `SettingsManager`, `SettingsSchema`, `BashToolOptions`, `PowerShellToolOptions`, and `AgentSession`) supporting `inherit: "all" | "core" | "none"`, `ignoreDefaultExcludes: false` (scrubbing `*KEY*`, `*SECRET*`, `*TOKEN*`), `exclude`, `includeOnly`, and `set` overrides. Omitted policy stays 100% passthrough. Tests: `shell-env-policy.test.ts`.
+- **Deterministic parallel Code Mode `store()` write ordering.** Buffered in-turn `codemode-store` writes by `toolCallId` in `packages/coding-agent/src/extensions/codemode/index.ts` and flushed on `message_end` in assistant tool-call order so faster concurrent scripts cannot overwrite earlier sibling writes out of order. Tests: `agent-session-codemode.test.ts`.
+- **GPT-6.2+ Codex Responses leading `developer` system-prompt placement.** `packages/ai/src/api/openai-codex-responses.ts` now detects GPT-6.2+ models (`instructionsTrailInput`) and sends the initial system prompt as a leading `developer` message in `input[0]` while omitting top-level `instructions`, preventing GPT-6.2+ from evaluating `instructions` after `input` and breaking prompt caching on every turn. Pre-6.2 models keep top-level `instructions`. Tests: `openai-codex-gpt62-instructions.test.ts`.
+
+### Interactive tool summaries
+
+- Consecutive tool calls collapse into a transcript summary with counts for nested Code Mode calls. Click the summary to open the group and list its calls. Click one call to expand only that call; click it again to collapse it. Without a mouse (regular TUI mode), `Alt+J` opens the newest group and moves to the next call, `Alt+K` moves back, and `Alt+O` expands or collapses only the focused call (`app.tools.next`, `app.tools.previous`, `app.tools.toggleCall`). Press `Ctrl+O` to expand every call.
+- **Nested Code Mode calls open one at a time in the grouped tool view.** A Code Mode run lists its nested calls as one row each, but only the global expand key could show a call's full arguments or error, so opening one opened all. Each row now carries a ▸/▾ mark and opens on its own by click, or by the group's keyboard walk (alt+j/alt+k move through each run and then its listed calls, alt+o toggles the focused one). The record carries no nested results, so an open row shows the full arguments and error text only. Display-only. Tests: tool-activity.test.ts.
+
 ### Release versioning
 
 - **Changesets no longer bumps the vendored `@earendil-works/chord`.** Chord depends on `@leo-labs-ai/pi-telemetry`, so `changeset version` bumped it as a dependent and rewrote its pins in `pi-durable`, `pi-env` and `apps/p2`, which failed the changelog gate on the version PR and would have tried to publish an upstream package. `.changeset/config.json` now sets `bumpVersionsWithWorkspaceProtocolOnly` (no fork pin uses `workspace:`, so Changesets bumps only packages with a changeset or in the fixed group) and adds `@leo-labs-ai/pi-env` to the fixed group so it stays in lockstep. `scripts/sync-versions.js`, run by `version-packages`, rewrites the internal `@leo-labs-ai/*` pins. Vendored packages keep their upstream versions.
