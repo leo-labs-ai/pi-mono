@@ -151,6 +151,45 @@ function codemodeMode(options?: TSchemaOptions) {
 
 const CodemodeModeSchema = codemodeMode();
 
+const ShellEnvironmentPolicySchema = Type.Object(
+	{
+		inherit: Type.Optional(
+			Type.Union([Type.Literal("all"), Type.Literal("core"), Type.Literal("none")], {
+				description:
+					'Base environment variables inherited by shell subprocesses. "all" inherits the full process environment, "core" keeps standard POSIX shell variables plus PI_* variables, and "none" starts empty.',
+				default: "all",
+			}),
+		),
+		ignoreDefaultExcludes: Type.Optional(
+			Type.Boolean({
+				description:
+					"When false, drop environment variables matching *KEY*, *SECRET*, or *TOKEN* (case-insensitive). Default: true.",
+				default: true,
+			}),
+		),
+		exclude: Type.Optional(
+			Type.Array(Type.String(), {
+				description: "Case-insensitive glob patterns (* and ?) for environment variables to exclude.",
+			}),
+		),
+		includeOnly: Type.Optional(
+			Type.Array(Type.String(), {
+				description:
+					"Case-insensitive glob patterns (* and ?) restricting inherited environment variables to matches.",
+			}),
+		),
+		set: Type.Optional(
+			Type.Record(Type.String(), Type.String(), {
+				description:
+					"Explicit environment variables set after filtering (takes precedence over inherit, exclude, and includeOnly).",
+			}),
+		),
+	},
+	{
+		description: "Optional filtering policy for environment variables passed to shell subprocesses.",
+	},
+);
+
 const CodemodeSettingsSchema = Type.Object({
 	mode: Type.Optional(
 		codemodeMode({
@@ -277,6 +316,7 @@ export const SettingsSchema = Type.Object(
 		shellCommandPrefix: Type.Optional(
 			Type.String({ description: "Prefix prepended to every bash command, for example to enable shell aliases." }),
 		),
+		shellEnvironmentPolicy: Type.Optional(ShellEnvironmentPolicySchema),
 		npmCommand: Type.Optional(
 			Type.Array(Type.String(), {
 				description:
@@ -481,6 +521,7 @@ export interface MarkdownSettings extends Static<typeof MarkdownSettingsSchema> 
 export interface WarningSettings extends Static<typeof WarningSettingsSchema> {}
 export type CodemodeMode = Static<typeof CodemodeModeSchema>;
 export interface CodemodeSettings extends Static<typeof CodemodeSettingsSchema> {}
+export interface ShellEnvironmentPolicySettings extends Static<typeof ShellEnvironmentPolicySchema> {}
 export type DefaultProjectTrust = NonNullable<SettingsInput["defaultProjectTrust"]>;
 export type QuietStartup = NonNullable<SettingsInput["quietStartup"]>;
 export type TransportSetting = NonNullable<SettingsInput["transport"]>;
