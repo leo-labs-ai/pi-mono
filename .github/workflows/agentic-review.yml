@@ -86,7 +86,9 @@ jobs:
     # Heavy work is guarded per-step by RUN_REVIEW; on a no-code/unauthorized PR
     # every step skips and the job still concludes success.
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Setup (~10 min) plus up to three 15-min review attempts (REVIEW_MODELS) must
+    # fit, so the last fallback and the Enforce gate step always get to run.
+    timeout-minutes: 65
     env:
       # Review models in fallback order (ClawRouter ids). The review runs on the first
       # one that produces a valid result; each later one is tried only if the one
