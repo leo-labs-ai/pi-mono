@@ -13,7 +13,8 @@ printf 'revision\tcommit\ttree\tlock_sha256\tsource_sha256\timage_id\n' > "$logs
 f17=953420dc4784a5543635db91032211bd3a6c7c25
 u17=fb0fe823539f6d04850f6e34748c01f01f212e1f
 u18=867444aa64f64a5dd69efe74a620530fa5fd37ea
-f18=$(git -C "$source_repo" rev-parse HEAD^)
+f18=0329cd4adad6d98fefaf803728980793719b7182
+git -C "$source_repo" merge-base --is-ancestor "$f18" HEAD
 [[ $(git -C "$source_repo" rev-parse HEAD) == "$GITHUB_SHA" ]]
 [[ $(git -C "$source_repo" show -s --format=%P "$f18") == "$f17 $u18" ]]
 [[ $(git -C "$source_repo" rev-parse "$f18^{tree}") == bea694ccd9fdba39d211299fbcc976da344a1a31 ]]

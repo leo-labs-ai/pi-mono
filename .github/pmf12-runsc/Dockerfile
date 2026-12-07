@@ -4,11 +4,12 @@ RUN apt-get update -q \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd \
     && rm -rf /var/lib/apt/lists/* \
     && npm install --global --ignore-scripts --no-audit --no-fund npm@11.19.1
+RUN install -d -o node -g node /work
 COPY probe-watch.mjs probe-worker.mjs cell.sh /opt/pmf12/
 WORKDIR /work
 ADD --chown=node:node source.tar /work/
 USER node
-RUN set -eu; mkdir -p /home/node/prep; \
+RUN set -eu; stat -c "%A %U:%G %n" /work; test -w /work; mkdir -p /home/node/prep; \
     touch /home/node/prep/user.npmrc /home/node/prep/global.npmrc; \
     export CI=1 npm_config_userconfig=/home/node/prep/user.npmrc npm_config_globalconfig=/home/node/prep/global.npmrc; \
     node --version; npm --version; sha256sum package-lock.json; \
