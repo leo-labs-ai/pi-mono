@@ -6,6 +6,12 @@ Release numbers track the fork's GitHub Packages releases, versioned in lockstep
 
 ## [Unreleased]
 
+### Shell environment policy & parallel Code Mode store ordering
+
+- **Additive `shellEnvironmentPolicy` subprocess env scrubber.** Added `ShellEnvironmentPolicy` and `filterShellEnv()` in `packages/coding-agent/src/utils/shell.ts` (wired through `SettingsManager`, `SettingsSchema`, `BashToolOptions`, `PowerShellToolOptions`, and `AgentSession`) supporting `inherit: "all" | "core" | "none"`, `ignoreDefaultExcludes: false` (scrubbing `*KEY*`, `*SECRET*`, `*TOKEN*`), `exclude`, `includeOnly`, and `set` overrides. Omitted policy stays 100% passthrough. Tests: `shell-env-policy.test.ts`.
+- **Deterministic parallel Code Mode `store()` write ordering.** Buffered in-turn `codemode-store` writes by `toolCallId` in `packages/coding-agent/src/extensions/codemode/index.ts` and flushed on `message_end` in assistant tool-call order so faster concurrent scripts cannot overwrite earlier sibling writes out of order. Tests: `agent-session-codemode.test.ts`.
+- **GPT-6.2+ Codex Responses leading `developer` system-prompt placement.** `packages/ai/src/api/openai-codex-responses.ts` now detects GPT-6.2+ models (`instructionsTrailInput`) and sends the initial system prompt as a leading `developer` message in `input[0]` while omitting top-level `instructions`, preventing GPT-6.2+ from evaluating `instructions` after `input` and breaking prompt caching on every turn. Pre-6.2 models keep top-level `instructions`. Tests: `openai-codex-gpt62-instructions.test.ts`.
+
 ### Interactive tool summaries
 
 - Consecutive tool calls collapse into a transcript summary with counts for nested Code Mode calls. Click the summary to open the group and list its calls. Click one call to expand only that call; click it again to collapse it. Without a mouse (regular TUI mode), `Alt+J` opens the newest group and moves to the next call, `Alt+K` moves back, and `Alt+O` expands or collapses only the focused call (`app.tools.next`, `app.tools.previous`, `app.tools.toggleCall`). Press `Ctrl+O` to expand every call.
