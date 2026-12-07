@@ -67,6 +67,20 @@ By default, Pi stores sessions under `~/.pi/agent/sessions/`, grouped by working
 
 Use `--no-session` for an ephemeral run. An ephemeral session cannot be resumed after Pi exits.
 
+## Recall history after moving a project
+
+After you move a project, run this from its new directory with the same Pi profile:
+
+```bash
+pi session-history --moved-from /absolute/path/to/old-project
+```
+
+Only record a path when you know it was the same project. The former directory must no longer exist. Pi records the sessions that already belong to that path without moving or editing their files.
+
+For workspace-scoped recall, run `pi session-history` from the active project. It returns a JSON array of transcript paths from the active project and its explicitly recorded moves. Use those paths, not a sweep of the session store. Sessions created later by another project at the old path are not added. The command uses only the profile's default Pi store, not a custom session directory or an archive.
+
+Each record applies to one former location and the current directory. To bring in multiple former locations, record each one explicitly after the move. To undo a record, remove the record file printed by `--moved-from`; this leaves all transcripts in place. This command does not change how `--resume` or `--continue` opens sessions.
+
 ## Export or share a session
 
 Use `/export` to write the current session as HTML or JSONL. Use `/share` to upload it and get a viewer link. By default, Pi uses a Radius artifact when Radius authentication is configured; otherwise, it uses a private GitHub gist. Set [`sessionShareDestination`](settings.md#sessions-and-context) to `gist` or `radius` to force one destination.
