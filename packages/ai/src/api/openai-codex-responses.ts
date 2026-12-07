@@ -30,6 +30,7 @@ import { AssistantMessageEventStream } from "../utils/event-stream.ts";
 import { headersToRecord } from "../utils/headers.ts";
 import { getIdentityHeaders } from "../utils/identity.ts";
 import { resolveHttpProxyUrlForTarget } from "../utils/node-http-proxy.ts";
+import { sanitizeSurrogates } from "../utils/sanitize-unicode.ts";
 import { getSystemMessageText } from "../utils/text.ts";
 import {
 	getDeclaredTools,
@@ -570,6 +571,21 @@ export const streamSimple: StreamFunction<"openai-codex-responses", SimpleStream
 // Request Building
 // ============================================================================
 
+/**
+ * GPT-6.2+ Codex/Responses models render top-level `instructions` after `input`,
+ * placing the system prompt past the growing transcript so it is never served
+ * from the prompt cache. Send it as a leading `developer` message in `input[0]`
+ * and omit top-level `instructions` instead.
+ */
+export function instructionsTrailInput(modelId: string): boolean {
+	const id = (modelId.includes("/") ? (modelId.split("/").pop() ?? modelId) : modelId).toLowerCase();
+	const match = /^gpt-(\d+)(?:\.(\d+))?-/.exec(id);
+	if (!match) return false;
+	const major = Number.parseInt(match[1]!, 10);
+	const minor = match[2] === undefined ? 0 : Number.parseInt(match[2], 10);
+	return major > 6 || (major === 6 && minor >= 2);
+}
+
 function buildRequestBody(
 	model: Model<"openai-codex-responses">,
 	context: TranscriptContext,
@@ -605,12 +621,24 @@ function buildRequestBody(
 
 	const initialSystemMessage = getInitialSystemMessage(context.messages);
 	const instructions = initialSystemMessage ? getSystemMessageText(initialSystemMessage) : "";
+	const instructionText = instructions || "You are a helpful assistant.";
+	const trailInstructions = instructionsTrailInput(model.id);
+	const input: ResponseInput = trailInstructions
+		? [
+				{
+					type: "message",
+					role: "developer",
+					content: [{ type: "input_text", text: sanitizeSurrogates(instructionText) }],
+				},
+				...messages,
+			]
+		: messages;
 	const body: RequestBody = {
 		model: model.id,
 		store: false,
 		stream: true,
-		instructions: instructions || "You are a helpful assistant.",
-		input: messages,
+		...(trailInstructions ? {} : { instructions: instructionText }),
+		input,
 		text: { verbosity: options?.textVerbosity || "low" },
 		include: ["reasoning.encrypted_content"],
 		prompt_cache_key: cacheSessionId,

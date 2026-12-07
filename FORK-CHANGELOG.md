@@ -10,6 +10,7 @@ Release numbers track the fork's GitHub Packages releases, versioned in lockstep
 
 - **Additive `shellEnvironmentPolicy` subprocess env scrubber.** Added `ShellEnvironmentPolicy` and `filterShellEnv()` in `packages/coding-agent/src/utils/shell.ts` (wired through `SettingsManager`, `SettingsSchema`, `BashToolOptions`, `PowerShellToolOptions`, and `AgentSession`) supporting `inherit: "all" | "core" | "none"`, `ignoreDefaultExcludes: false` (scrubbing `*KEY*`, `*SECRET*`, `*TOKEN*`), `exclude`, `includeOnly`, and `set` overrides. Omitted policy stays 100% passthrough. Tests: `shell-env-policy.test.ts`.
 - **Deterministic parallel Code Mode `store()` write ordering.** Buffered in-turn `codemode-store` writes by `toolCallId` in `packages/coding-agent/src/extensions/codemode/index.ts` and flushed on `message_end` in assistant tool-call order so faster concurrent scripts cannot overwrite earlier sibling writes out of order. Tests: `agent-session-codemode.test.ts`.
+- **GPT-6.2+ Codex Responses leading `developer` system-prompt placement.** `packages/ai/src/api/openai-codex-responses.ts` now detects GPT-6.2+ models (`instructionsTrailInput`) and sends the initial system prompt as a leading `developer` message in `input[0]` while omitting top-level `instructions`, preventing GPT-6.2+ from evaluating `instructions` after `input` and breaking prompt caching on every turn. Pre-6.2 models keep top-level `instructions`. Tests: `openai-codex-gpt62-instructions.test.ts`.
 
 ### Interactive tool summaries
 
