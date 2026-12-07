@@ -12,15 +12,18 @@ name: Agentic PR Review
 #     reviewer booting a stale/incompatible profile. @valkyriweb/agentic-review
 #     (GitHub Packages) still provides the pipeline scripts.
 #
-# SECURITY — this uses `pull_request_target`, so it runs with repo secrets and a
-# token that can post reviews. The review job checks out PR HEAD code, which is
-# unsafe for untrusted contributors. The `review` job only runs when the PR
-# author has collaborator write+ access (the `authorized` gate). Forks from
-# non-collaborators never reach it. The review proposes fixes without pushing:
-# a push would move the PR away from the commit that earned its checks.
+# SECURITY — this runs on `pull_request`. GitHub blocks `pull_request_target`
+# on public repos by default (enforced from 2 Dec 2026), so the review moved off
+# it. Same-repo PRs still get repo secrets and a token that can post reviews.
+# Fork PRs get no secrets and a read-only token, so the gate marks them
+# unauthorized and every heavy step skips. The review job checks out PR HEAD
+# code, so it only runs when the PR comes from this repo AND the author has
+# collaborator write+ access (the `authorized` gate). The review proposes fixes
+# without pushing: a push would move the PR away from the commit that earned
+# its checks.
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
 
 permissions:
@@ -44,8 +47,11 @@ jobs:
         uses: actions/github-script@v9
         with:
           script: |
-            const author = context.payload.pull_request.user.login;
+            const pr = context.payload.pull_request;
+            const author = pr.user.login;
             if (author.endsWith('[bot]')) { core.setOutput('authorized', 'false'); return; }
+            // Fork PRs run without secrets on pull_request; skip the review.
+            if (pr.head.repo?.full_name !== pr.base.repo.full_name) { core.setOutput('authorized', 'false'); return; }
             let perm = null;
             try {
               const r = await github.rest.repos.getCollaboratorPermissionLevel({
