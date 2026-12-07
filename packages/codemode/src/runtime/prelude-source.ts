@@ -14,7 +14,9 @@
  *
  * `store(key, value)` and `load(key)` are synchronous: they work on a snapshot of
  * JSON text passed in as `storeJson`, and the keys the script wrote are reported
- * with a successful "done".
+ * with a successful "done". A write over the size limits is skipped, not thrown: `store()`
+ * returns false and appends a console warning, so the script keeps running and its other
+ * output and writes are kept.
  *
  * Evaluates to a function `(bridge, toolsJson, globalsJson, storeJson) => { settle, run, stalled }`.
  * `settle(id, ok, payload, propertiesJson, errorName)` settles call `id`; a rejection's `Error` gets the own
@@ -295,7 +297,26 @@ export const PRELUDE_SOURCE: string = `(function (bridge, toolsJson, globalsJson
 	for (const [key, json] of stored) storedChars += key.length + json.length;
 
 	const STORE_HINT =
-		"store() is for small state such as IDs or summaries. Show images with image(), keep large data in variables, or write it to a file with a tool.";
+		"store() is for small state such as IDs or summaries, not raw tool output. Show images with image(), keep large data in variables, or write it to a file with a tool.";
+	const LARGEST_KEYS = 5;
+
+	// The keys using most of the budget, so the warning says what to delete.
+	function largestKeys() {
+		const sizes = [];
+		for (const [key, json] of stored) sizes.push([key, key.length + json.length]);
+		sizes.sort((a, b) => b[1] - a[1]);
+		return sizes
+			.slice(0, LARGEST_KEYS)
+			.map(([key, size]) => stringify(key) + " (" + size + ")")
+			.join(", ");
+	}
+
+	// A write over a limit loses only that value: the script keeps running, so tool results it
+	// already has and output it prints later are not lost, and its other writes are still saved.
+	function skipWrite(message) {
+		output("console", "store() warning: " + message);
+		return false;
+	}
 
 	function checkKey(name, key) {
 		if (typeof key !== "string") throw new TypeError(name + "() key must be a string");
@@ -308,7 +329,7 @@ export const PRELUDE_SOURCE: string = `(function (bridge, toolsJson, globalsJson
 			stored.delete(key);
 			storedChars -= previous;
 			writes.set(key, undefined);
-			return;
+			return true;
 		}
 		let json;
 		try {
@@ -320,21 +341,27 @@ export const PRELUDE_SOURCE: string = `(function (bridge, toolsJson, globalsJson
 			throw new TypeError("store(" + stringify(key) + ") value is not JSON-serializable");
 		}
 		if (json.length > ${MAX_STORE_VALUE_CHARS}) {
-			throw new RangeError(
-				"store(" + stringify(key) + ") value has " + json.length + " characters of JSON, more than the limit of ${MAX_STORE_VALUE_CHARS}. " +
+			return skipWrite(
+				"store(" + stringify(key) + ") was not saved: its value has " + json.length +
+					" characters of JSON, more than the limit of ${MAX_STORE_VALUE_CHARS} per value. " +
+					(previous > 0 ? "The key keeps its earlier value. " : "") +
 					STORE_HINT,
 			);
 		}
 		const next = storedChars - previous + key.length + json.length;
 		if (next > ${MAX_STORE_TOTAL_CHARS}) {
-			throw new RangeError(
-				"store is full: stored values would exceed ${MAX_STORE_TOTAL_CHARS} characters of JSON. Delete keys with store(key, undefined). " +
+			return skipWrite(
+				"store(" + stringify(key) + ") was not saved: the store is full. The value has " + json.length +
+					" characters of JSON, and the stored keys already use " + storedChars + " of ${MAX_STORE_TOTAL_CHARS} characters. " +
+					"Largest keys: " + largestKeys() + ". " +
+					"Stored values last across codemode calls until deleted: delete keys you no longer need with store(key, undefined). " +
 					STORE_HINT,
 			);
 		}
 		stored.set(key, json);
 		storedChars = next;
 		writes.set(key, json);
+		return true;
 	}
 
 	function load(key) {

@@ -56,7 +56,11 @@ While `codemode` is active, `codemode.mode` in [settings](settings.md#tools) dec
 
 `store(key, value)` keeps a JSON value under a string key for later `codemode` calls; storing `undefined` deletes the key. `load(key)` returns the value, or `undefined`. Writes are kept only when the script succeeds: each successful script that stores values appends a `codemode-store` custom entry to the session, so resumed sessions keep the values and each branch sees only the values written on its path.
 
-The store is for small state such as IDs, cursors, or summaries. One value may have at most 262144 characters of JSON and all values together at most 1048576. Do not store image data; show images with `image()`, which also saves them to a temp file.
+The store belongs to the session branch, not to one script or turn: values last across `codemode` calls, turns, and resumes until a script deletes them with `store(key, undefined)`. Nothing clears or evicts them automatically, so the space they use adds up over a long session.
+
+The store is for small state such as IDs, cursors, or summaries. Do not store raw tool output (search results, whole files, command output): keep it in a variable for the current script, print a summary, or write it to a file with a tool. Do not store image data; show images with `image()`, which also saves them to a temp file.
+
+One value may have at most 262144 characters of JSON and all values together at most 1048576. `store()` returns `true` when it saved the value (or deleted the key). A write over a limit is skipped instead of failing the script: `store()` returns `false`, the key keeps its earlier value, and a `store() warning:` console line names the key, the value's size, and, when the store is full, the space used and the largest stored keys. The script keeps running, so its output and its other writes are kept. A key that is not a string or a value that is not JSON still throws a `TypeError`.
 
 ## Models
 
