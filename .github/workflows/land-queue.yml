@@ -25,7 +25,7 @@ name: Land Queue
 # which the leo-labs-ai org's 366-day PAT lifetime policy rejected after the
 # valkyriweb -> leo-labs-ai transfer (#498). App installation tokens are exempt
 # from that policy and expire in ~1h regardless, so this never needs rotation.
-# Docs: docs/land-queue.md
+# Docs: .github/LAND-QUEUE.md
 
 on:
   pull_request_target:
@@ -36,7 +36,10 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: "*/30 * * * *" # fallback for missed events
+    # Hourly, not every 30 min: events drive the queue, but the dead-checks watchdog
+    # and the unregistered-rerun retry have no event of their own, so this cron is
+    # their wake. An idle run exits early.
+    - cron: "17 * * * *"
   workflow_dispatch:
 
 permissions: {}
