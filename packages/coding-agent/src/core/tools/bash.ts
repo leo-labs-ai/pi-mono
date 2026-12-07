@@ -5,10 +5,12 @@ import { spawn } from "child_process";
 import { type Static, Type } from "typebox";
 import { waitForChildProcess } from "../../utils/child-process.ts";
 import {
+	filterShellEnv,
 	getShellConfig,
 	getShellEnv,
 	killProcessTree,
 	type ShellConfig,
+	type ShellEnvironmentPolicy,
 	trackDetachedChildPid,
 	untrackDetachedChildPid,
 } from "../../utils/shell.ts";
@@ -106,8 +108,17 @@ class ShellTimeoutError extends Error {
 	}
 }
 
+export interface LocalShellOperationsOptions {
+	/** Optional policy to filter environment variables passed to the spawned shell. */
+	shellEnvironmentPolicy?: ShellEnvironmentPolicy;
+}
+
 /** Shared process execution used by the built-in shell tools. */
-export function createLocalShellOperations(shellName: string, resolveShellConfig: () => ShellConfig): BashOperations {
+export function createLocalShellOperations(
+	shellName: string,
+	resolveShellConfig: () => ShellConfig,
+	options?: LocalShellOperationsOptions,
+): BashOperations {
 	return {
 		exec: async (command, cwd, { onData, signal, timeout, env }) => {
 			const timeoutMs = resolveTimeoutMs(timeout);
@@ -121,11 +132,16 @@ export function createLocalShellOperations(shellName: string, resolveShellConfig
 				throw new Error(`Working directory does not exist: ${cwd}\nCannot execute ${shellName} commands.`);
 			}
 
+			const baseEnv = env ?? getShellEnv();
+			const resolvedEnv = options?.shellEnvironmentPolicy
+				? filterShellEnv(baseEnv, options.shellEnvironmentPolicy)
+				: baseEnv;
+
 			const commandFromStdin = shellConfig.commandTransport === "stdin";
 			const child = spawn(shellConfig.shell, commandFromStdin ? shellConfig.args : [...shellConfig.args, command], {
 				cwd,
 				detached: process.platform !== "win32",
-				env: env ?? getShellEnv(),
+				env: resolvedEnv,
 				stdio: [commandFromStdin ? "pipe" : "ignore", "pipe", "pipe"],
 				windowsHide: true,
 			});
@@ -199,8 +215,13 @@ export function createLocalShellOperations(shellName: string, resolveShellConfig
  * This is useful for extensions that intercept user_bash and still want pi's
  * standard local shell behavior while wrapping or rewriting commands.
  */
-export function createLocalBashOperations(options?: { shellPath?: string }): BashOperations {
-	return createLocalShellOperations("bash", () => getShellConfig(options?.shellPath));
+export function createLocalBashOperations(options?: {
+	shellPath?: string;
+	shellEnvironmentPolicy?: ShellEnvironmentPolicy;
+}): BashOperations {
+	return createLocalShellOperations("bash", () => getShellConfig(options?.shellPath), {
+		shellEnvironmentPolicy: options?.shellEnvironmentPolicy,
+	});
 }
 
 export interface BashSpawnContext {
@@ -217,8 +238,9 @@ function resolveSpawnContext(
 	spawnHook: BashSpawnHook | undefined,
 	exposeSessionEnvironment: boolean,
 	ctx: ExtensionContext | undefined,
+	shellEnvironmentPolicy: ShellEnvironmentPolicy | undefined,
 ): BashSpawnContext {
-	const env = { ...getShellEnv() };
+	const env = filterShellEnv(getShellEnv(), shellEnvironmentPolicy);
 	delete env.PI_SESSION_ID;
 	delete env.PI_SESSION_FILE;
 	delete env.PI_PROVIDER;
@@ -246,6 +268,8 @@ export interface BashToolOptions {
 	commandPrefix?: string;
 	/** Optional explicit shell path from settings */
 	shellPath?: string;
+	/** Optional policy to filter environment variables passed to shell subprocesses */
+	shellEnvironmentPolicy?: ShellEnvironmentPolicy;
 	/** Expose current Pi session metadata as PI_* environment variables. Default: true */
 	exposeSessionEnvironment?: boolean;
 	/** Hook to adjust command, cwd, or env before execution */
@@ -275,6 +299,7 @@ export function createShellToolDefinition(
 ): ToolDefinition<typeof bashSchema, BashToolDetails | undefined, BashRenderState> {
 	const ops = options?.operations ?? createLocalBashOperations({ shellPath: options?.shellPath });
 	const commandPrefix = options?.commandPrefix;
+	const shellEnvironmentPolicy = options?.shellEnvironmentPolicy;
 	const exposeSessionEnvironment = options?.exposeSessionEnvironment ?? true;
 	const spawnHook = options?.spawnHook;
 	return {
@@ -300,6 +325,7 @@ export function createShellToolDefinition(
 				spawnHook,
 				exposeSessionEnvironment,
 				ctx,
+				shellEnvironmentPolicy,
 			);
 			const output = new OutputAccumulator({ tempFilePrefix: config.tempFilePrefix });
 			let acceptingOutput = true;
