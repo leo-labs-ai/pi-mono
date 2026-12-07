@@ -93,7 +93,9 @@ jobs:
       # Review models in fallback order (ClawRouter ids). The review runs on the first
       # one that produces a valid result; each later one is tried only if the one
       # before it produced none (402/429/5xx, overload, empty or invalid result).
-      REVIEW_MODELS: anthropic/claude-opus-5-5 anthropic/claude-sonnet-5-5 openai/gpt-5.6
+      # Order follows the model-hierarchy review lanes: review-claude-frontier (Opus 5.5),
+      # review-pi (GPT-6.2 Sol, a different family), review-claude (Fable 5.2).
+      REVIEW_MODELS: anthropic/claude-opus-5-5 openai/gpt-6.2-sol anthropic/claude-fable-5-2
       # 200k, not 1M: ClawRouter estimates a request's cost from the context window
       # and refused the 1M window (402 budget_insufficient_for_request). maxTokens is
       # kept at 32k, enough for a full review, so the estimate stays small.
