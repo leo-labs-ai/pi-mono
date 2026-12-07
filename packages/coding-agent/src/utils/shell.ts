@@ -173,6 +173,135 @@ export function getPowerShellConfig(): ShellConfig {
 	return { shell, args: [...POWERSHELL_ARGS] };
 }
 
+export type ShellEnvironmentInherit = "all" | "core" | "none";
+
+/**
+ * Policy for filtering environment variables passed to shell subprocesses.
+ *
+ * When omitted, subprocesses inherit the full environment unchanged. Setting
+ * `ignoreDefaultExcludes: false` drops variables matching `*KEY*`, `*SECRET*`, or
+ * `*TOKEN*` (case-insensitive). Under `inherit: "core"`, standard POSIX shell
+ * variables ({@link CORE_SHELL_ENV_KEYS}) plus `PI_*` variables are inherited
+ * (still subject to `exclude`, `includeOnly`, and `ignoreDefaultExcludes: false`).
+ * Explicit `set` entries are applied last and take precedence over all filters.
+ */
+export interface ShellEnvironmentPolicy {
+	inherit?: ShellEnvironmentInherit;
+	ignoreDefaultExcludes?: boolean;
+	exclude?: string[];
+	includeOnly?: string[];
+	set?: Record<string, string>;
+}
+
+/**
+ * Standard POSIX shell environment variables kept when `inherit` is `"core"`.
+ * `PI_*` variables are also inherited in `"core"` mode (matched by prefix).
+ */
+export const CORE_SHELL_ENV_KEYS: ReadonlySet<string> = new Set([
+	"HOME",
+	"LANG",
+	"LC_ALL",
+	"LC_CTYPE",
+	"LOGNAME",
+	"PATH",
+	"SHELL",
+	"TERM",
+	"TMPDIR",
+	"USER",
+	"TZ",
+]);
+
+/** Default glob patterns dropped when `ignoreDefaultExcludes` is `false`. */
+export const DEFAULT_SHELL_ENV_EXCLUDES = ["*KEY*", "*SECRET*", "*TOKEN*"] as const;
+
+/** Case-insensitive wildcard matcher supporting `*` (0+ chars) and `?` (1 char). */
+function matchesEnvGlob(name: string, pattern: string): boolean {
+	const text = name.toUpperCase();
+	const glob = pattern.toUpperCase();
+	let ti = 0;
+	let pi = 0;
+	let starIdx = -1;
+	let matchIdx = 0;
+
+	while (ti < text.length) {
+		if (pi < glob.length && (glob[pi] === "?" || glob[pi] === text[ti])) {
+			ti++;
+			pi++;
+		} else if (pi < glob.length && glob[pi] === "*") {
+			starIdx = pi;
+			matchIdx = ti;
+			pi++;
+		} else if (starIdx !== -1) {
+			pi = starIdx + 1;
+			matchIdx++;
+			ti = matchIdx;
+		} else {
+			return false;
+		}
+	}
+
+	while (pi < glob.length && glob[pi] === "*") {
+		pi++;
+	}
+	return pi === glob.length;
+}
+
+/**
+ * Filter a process environment according to {@link ShellEnvironmentPolicy}.
+ *
+ * When `policy` is omitted, returns a shallow copy of `env` unchanged.
+ */
+export function filterShellEnv(env: NodeJS.ProcessEnv, policy?: ShellEnvironmentPolicy): NodeJS.ProcessEnv {
+	if (!policy) {
+		return { ...env };
+	}
+
+	const inherit = policy.inherit ?? "all";
+	const out: NodeJS.ProcessEnv = {};
+	if (inherit === "all") {
+		Object.assign(out, env);
+	} else if (inherit === "core") {
+		for (const [key, value] of Object.entries(env)) {
+			if (value === undefined) continue;
+			const upper = key.toUpperCase();
+			if (CORE_SHELL_ENV_KEYS.has(upper) || upper.startsWith("PI_")) {
+				out[key] = value;
+			}
+		}
+	}
+
+	const excludes: string[] = [];
+	if (policy.ignoreDefaultExcludes === false) {
+		excludes.push(...DEFAULT_SHELL_ENV_EXCLUDES);
+	}
+	if (policy.exclude) {
+		excludes.push(...policy.exclude);
+	}
+	if (excludes.length > 0) {
+		for (const key of Object.keys(out)) {
+			if (excludes.some((pattern) => matchesEnvGlob(key, pattern))) {
+				delete out[key];
+			}
+		}
+	}
+
+	if (policy.includeOnly && policy.includeOnly.length > 0) {
+		for (const key of Object.keys(out)) {
+			if (!policy.includeOnly.some((pattern) => matchesEnvGlob(key, pattern))) {
+				delete out[key];
+			}
+		}
+	}
+
+	if (policy.set) {
+		for (const [key, value] of Object.entries(policy.set)) {
+			out[key] = value;
+		}
+	}
+
+	return out;
+}
+
 export function getShellEnv(): NodeJS.ProcessEnv {
 	const binDir = getBinDir();
 	const pathKey = Object.keys(process.env).find((key) => key.toLowerCase() === "path") ?? "PATH";

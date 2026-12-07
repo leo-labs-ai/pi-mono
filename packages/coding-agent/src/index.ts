@@ -353,6 +353,7 @@ export {
 	createGrepToolDefinition,
 	createLocalBashOperations,
 	createLocalPowerShellOperations,
+	createLocalShellOperations,
 	createLsToolDefinition,
 	createPowerShellToolDefinition,
 	createReadToolDefinition,
@@ -372,6 +373,7 @@ export {
 	type GrepToolDetails,
 	type GrepToolInput,
 	type GrepToolOptions,
+	type LocalShellOperationsOptions,
 	type LsOperations,
 	type LsToolDetails,
 	type LsToolInput,
@@ -501,4 +503,12 @@ export { convertToPng } from "./utils/image-convert.ts";
 export { formatDimensionNote, type ResizedImage, resizeImage } from "./utils/image-resize.ts";
 export { detectSupportedImageMimeTypeFromFile } from "./utils/mime.ts";
 // Shell utilities
-export { getPowerShellConfig, getShellConfig } from "./utils/shell.ts";
+export {
+	CORE_SHELL_ENV_KEYS,
+	DEFAULT_SHELL_ENV_EXCLUDES,
+	filterShellEnv,
+	getPowerShellConfig,
+	getShellConfig,
+	type ShellEnvironmentInherit,
+	type ShellEnvironmentPolicy,
+} from "./utils/shell.ts";

@@ -8,6 +8,8 @@ export {
 	createBashTool,
 	createBashToolDefinition,
 	createLocalBashOperations,
+	createLocalShellOperations,
+	type LocalShellOperationsOptions,
 } from "./bash.ts";
 export {
 	createEditTool,

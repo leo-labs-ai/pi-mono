@@ -260,6 +260,58 @@
       "type": "string",
       "description": "Prefix prepended to every bash command, for example to enable shell aliases."
     },
+    "shellEnvironmentPolicy": {
+      "type": "object",
+      "properties": {
+        "inherit": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "all"
+            },
+            {
+              "type": "string",
+              "const": "core"
+            },
+            {
+              "type": "string",
+              "const": "none"
+            }
+          ],
+          "description": "Base environment variables inherited by shell subprocesses. \"all\" inherits the full process environment, \"core\" keeps standard POSIX shell variables plus PI_* variables, and \"none\" starts empty.",
+          "default": "all"
+        },
+        "ignoreDefaultExcludes": {
+          "type": "boolean",
+          "description": "When false, drop environment variables matching *KEY*, *SECRET*, or *TOKEN* (case-insensitive). Default: true.",
+          "default": true
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Case-insensitive glob patterns (* and ?) for environment variables to exclude."
+        },
+        "includeOnly": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Case-insensitive glob patterns (* and ?) restricting inherited environment variables to matches."
+        },
+        "set": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "type": "string"
+            }
+          },
+          "description": "Explicit environment variables set after filtering (takes precedence over inherit, exclude, and includeOnly)."
+        }
+      },
+      "description": "Optional filtering policy for environment variables passed to shell subprocesses."
+    },
     "npmCommand": {
       "type": "array",
       "items": {
