@@ -371,48 +371,53 @@ export class SettingsManager {
 		return SettingsManager.fromStorage(storage, options);
 	}
 
-	private static loadFromStorage(storage: SettingsStorage, scope: SettingsScope, projectTrusted = true): Settings {
-		if (scope === "project" && !projectTrusted) {
-			return {};
-		}
-
-		let content: string | undefined;
-		storage.withLock(scope, (current) => {
-			content = current;
-			return undefined;
-		});
-
-		if (!content) {
-			return {};
-		}
-		const settings = JSON.parse(stripBom(content));
-		return SettingsManager.migrateSettings(settings);
-	}
-
 	private static tryLoadFromStorage(
 		storage: SettingsStorage,
 		scope: SettingsScope,
 		projectTrusted = true,
 	): { settings: Settings; error: Error | null; warnings: Error[] } {
+		if (scope === "project" && !projectTrusted) {
+			return { settings: {}, error: null, warnings: [] };
+		}
+
 		try {
-			const settings = SettingsManager.loadFromStorage(storage, scope, projectTrusted);
-			return { settings, error: null, warnings: SettingsManager.dropInvalidResourceLists(settings) };
+			let content: string | undefined;
+			storage.withLock(scope, (current) => {
+				content = current;
+				return undefined;
+			});
+			if (!content) {
+				return { settings: {}, error: null, warnings: [] };
+			}
+			const values = JSON.parse(stripBom(content)) as Record<string, unknown>;
+			const warnings = SettingsManager.validateResourceLists(values);
+			return { settings: SettingsManager.migrateSettings(values), error: null, warnings };
 		} catch (error) {
 			return { settings: {}, error: error as Error, warnings: [] };
 		}
 	}
 
-	/**
-	 * Resource loading iterates `extensions`, `skills`, `prompts` and `themes`. A value that is not an array,
-	 * such as `"extensions": {}`, crashed startup with "entries is not iterable". Drop it and report it.
-	 */
-	private static dropInvalidResourceLists(settings: Settings): Error[] {
+	/** Check raw resource settings before migration can erase the legacy skill path key. */
+	private static validateResourceLists(values: Record<string, unknown>): Error[] {
 		const warnings: Error[] = [];
-		const values = settings as Record<string, unknown>;
 		for (const key of ["extensions", "skills", "prompts", "themes"]) {
-			if (values[key] === undefined || Array.isArray(values[key])) continue;
-			delete values[key];
-			warnings.push(new Error(`"${key}" must be an array of paths or patterns; the value is ignored`));
+			const raw = values[key];
+			const legacySkills = key === "skills" && isMergeableObject(raw) ? raw : undefined;
+			const target = legacySkills ?? values;
+			const field = legacySkills ? "customDirectories" : key;
+			const name = legacySkills ? "skills.customDirectories" : key;
+			const entries = target[field];
+			if (entries === undefined) continue;
+			if (!Array.isArray(entries)) {
+				delete target[field];
+				warnings.push(new Error(`"${name}" must be an array of paths or patterns; the value is ignored`));
+				continue;
+			}
+			target[field] = entries.filter((entry: unknown, index): entry is string => {
+				if (typeof entry === "string") return true;
+				warnings.push(new Error(`"${name}[${index}]" must be a string path or pattern; the entry is ignored`));
+				return false;
+			});
 		}
 		return warnings;
 	}
