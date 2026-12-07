@@ -239,6 +239,18 @@
       "$ref": "#/$defs/KeybindingValue",
       "description": "Toggle tool output"
     },
+    "app.tools.next": {
+      "$ref": "#/$defs/KeybindingValue",
+      "description": "Open the newest tool group and move to its next call"
+    },
+    "app.tools.previous": {
+      "$ref": "#/$defs/KeybindingValue",
+      "description": "Move to the previous call in the open tool group"
+    },
+    "app.tools.toggleCall": {
+      "$ref": "#/$defs/KeybindingValue",
+      "description": "Expand or collapse the focused call in a tool group"
+    },
     "app.thinking.toggle": {
       "$ref": "#/$defs/KeybindingValue",
       "description": "Toggle thinking blocks"

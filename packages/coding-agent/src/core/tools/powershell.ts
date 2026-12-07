@@ -10,6 +10,7 @@ import {
 	type createBashTool,
 	createLocalShellOperations,
 	createShellToolDefinition,
+	type LocalShellOperationsOptions,
 	type ShellToolConfig,
 } from "./bash.ts";
 import { wrapToolDefinition } from "./tool-definition-wrapper.ts";
@@ -36,21 +37,21 @@ export type PowerShellToolDetails = BashToolDetails;
 export type PowerShellToolInput = BashToolInput;
 
 export interface PowerShellToolOptions
-	extends Pick<BashToolOptions, "operations" | "exposeSessionEnvironment" | "spawnHook"> {}
+	extends Pick<BashToolOptions, "operations" | "exposeSessionEnvironment" | "spawnHook" | "shellEnvironmentPolicy"> {}
 
-export function createLocalPowerShellOperations(): PowerShellOperations {
+export function createLocalPowerShellOperations(options?: LocalShellOperationsOptions): PowerShellOperations {
 	return {
-		exec: async (command, cwd, options) => {
+		exec: async (command, cwd, execOptions) => {
 			const shellConfig = getPowerShellConfig();
 			// A final backtick would continue the user's last line into the suffix, so leave such commands unchanged.
 			const suffix =
 				win32.basename(shellConfig.shell).toLowerCase() === "powershell.exe" && !command.endsWith("`")
 					? WINDOWS_POWERSHELL_EXIT_SUFFIX
 					: "";
-			return createLocalShellOperations("PowerShell", () => shellConfig).exec(
+			return createLocalShellOperations("PowerShell", () => shellConfig, options).exec(
 				`${UTF8_OUTPUT_PREFIX}${command}${suffix}`,
 				cwd,
-				options,
+				execOptions,
 			);
 		},
 	};

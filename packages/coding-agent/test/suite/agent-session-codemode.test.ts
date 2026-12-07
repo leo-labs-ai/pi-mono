@@ -1,4 +1,4 @@
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentTool } from "@leo-labs-ai/pi-agent-core";
 import {
@@ -18,6 +18,7 @@ import { Type } from "typebox";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ExtensionAPI } from "../../src/core/extensions/types.ts";
 import type { CustomEntry } from "../../src/core/session-manager.ts";
+import { loadSkillsFromDir } from "../../src/core/skills.ts";
 import { createBashToolDefinition } from "../../src/core/tools/bash.ts";
 import {
 	createToolDefinitionFromAgentTool,
@@ -31,6 +32,7 @@ import {
 	type CodemodeToolDetails,
 	createCodemodeTool,
 } from "../../src/extensions/codemode/tool.ts";
+import { createTestExtensionsResult, createTestResourceLoader } from "../utilities.ts";
 import { createHarness, getToolResult, type Harness, type HarnessOptions } from "./harness.ts";
 
 const TINY_PNG_BASE64 =
@@ -1299,4 +1301,384 @@ describe("codemode models", () => {
 		]);
 		expect(result.usage).toBeUndefined();
 	});
+});
+
+describe("codemode concurrency, discovery, and skills", () => {
+	const harnesses: Harness[] = [];
+
+	afterEach(() => {
+		while (harnesses.length > 0) harnesses.pop()?.cleanup();
+	});
+
+	it("runs nested Promise.all tool calls truly concurrently across worker and host", async () => {
+		let inFlight = 0;
+		let maxInFlight = 0;
+		const bothEntered = Promise.withResolvers<void>();
+		const barrierTool: ExtensionAPI["registerTool"] extends (tool: infer T) => void ? T : never = {
+			name: "barrier",
+			label: "Barrier",
+			description: "Waits until two calls are in flight simultaneously.",
+			parameters: Type.Object({ slot: Type.String() }),
+			execute: async (_id, { slot }) => {
+				inFlight++;
+				maxInFlight = Math.max(maxInFlight, inFlight);
+				if (inFlight >= 2) bothEntered.resolve();
+				await bothEntered.promise;
+				inFlight--;
+				return { content: [{ type: "text", text: `done:${slot}` }], details: {} };
+			},
+		};
+
+		const harness = await createHarness({
+			initialActiveToolNames: ["barrier", "codemode"],
+			extensionFactories: [createCodemodeExtension(), (pi) => pi.registerTool(barrierTool)],
+		});
+		harnesses.push(harness);
+
+		harness.setResponses([
+			fauxAssistantMessage(
+				[
+					fauxToolCall("codemode", {
+						code: `
+							const results = await Promise.all([
+								tools.barrier({ slot: "a" }),
+								tools.barrier({ slot: "b" }),
+							]);
+							return results;
+						`,
+					}),
+				],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage("done"),
+		]);
+
+		await harness.session.prompt("run nested parallel");
+
+		const result = codemodeResult(harness);
+		expect(result.isError).toBe(false);
+		expect(maxInFlight).toBe(2);
+		expect(JSON.parse(resultText(result))).toEqual(["done:a", "done:b"]);
+	});
+
+	it("runs parallel direct calls concurrently and parallel codemode calls concurrently with deterministic store() order", async () => {
+		// 1. Parallel direct tool calls in one assistant turn overlap at a barrier.
+		let directInFlight = 0;
+		let maxDirectInFlight = 0;
+		const directBarrier = Promise.withResolvers<void>();
+
+		// 2. Parallel codemode calls in one assistant turn overlap at a barrier, and the second call
+		// finishes strictly before the first call while both write to the same store() key.
+		let codemodeInFlight = 0;
+		let maxCodemodeInFlight = 0;
+		const bothCodemodeStarted = Promise.withResolvers<void>();
+		const secondCodemodeDone = Promise.withResolvers<void>();
+
+		const harness = await createHarness({
+			initialActiveToolNames: ["direct_barrier", "codemode_sync", "codemode"],
+			extensionFactories: [
+				createCodemodeExtension(),
+				(pi) => {
+					pi.registerTool({
+						name: "direct_barrier",
+						label: "Direct Barrier",
+						description: "Barrier for parallel direct tool calls.",
+						parameters: Type.Object({ slot: Type.String() }),
+						execute: async (_id, { slot }) => {
+							directInFlight++;
+							maxDirectInFlight = Math.max(maxDirectInFlight, directInFlight);
+							if (directInFlight >= 2) directBarrier.resolve();
+							await directBarrier.promise;
+							directInFlight--;
+							return { content: [{ type: "text", text: `direct:${slot}` }], details: {} };
+						},
+					});
+					pi.registerTool({
+						name: "codemode_sync",
+						label: "Codemode Sync",
+						description: "Coordinates two parallel codemode calls deterministically.",
+						parameters: Type.Object({ role: Type.Union([Type.Literal("first"), Type.Literal("second")]) }),
+						execute: async (_id, { role }) => {
+							codemodeInFlight++;
+							maxCodemodeInFlight = Math.max(maxCodemodeInFlight, codemodeInFlight);
+							if (codemodeInFlight >= 2) bothCodemodeStarted.resolve();
+							await bothCodemodeStarted.promise;
+							if (role === "first") {
+								// Hold the first call until after the second script finishes executing.
+								await secondCodemodeDone.promise;
+							}
+							codemodeInFlight--;
+							return { content: [{ type: "text", text: role }], details: {} };
+						},
+					});
+					pi.on("tool_execution_end", (event) => {
+						if (event.toolName === "codemode" && event.toolCallId === "cm-second") {
+							secondCodemodeDone.resolve();
+						}
+					});
+				},
+			],
+		});
+		harnesses.push(harness);
+
+		harness.setResponses([
+			// Turn 1: two parallel direct tool calls
+			fauxAssistantMessage(
+				[
+					fauxToolCall("direct_barrier", { slot: "one" }, { id: "dir-1" }),
+					fauxToolCall("direct_barrier", { slot: "two" }, { id: "dir-2" }),
+				],
+				{ stopReason: "toolUse" },
+			),
+			// Turn 2: two parallel codemode calls where cm-second finishes before cm-first
+			fauxAssistantMessage(
+				[
+					fauxToolCall(
+						"codemode",
+						{
+							code: `
+								await tools.codemode_sync({ role: "first" });
+								store("shared", "from-first");
+								store("onlyFirst", true);
+								return "first";
+							`,
+						},
+						{ id: "cm-first" },
+					),
+					fauxToolCall(
+						"codemode",
+						{
+							code: `
+								await tools.codemode_sync({ role: "second" });
+								store("shared", "from-second");
+								store("onlySecond", true);
+								return "second";
+							`,
+						},
+						{ id: "cm-second" },
+					),
+				],
+				{ stopReason: "toolUse" },
+			),
+			// Turn 3: verify deterministic store() state from Turn 2
+			fauxAssistantMessage(
+				[
+					fauxToolCall(
+						"codemode",
+						{
+							code: `return { shared: load("shared"), onlyFirst: load("onlyFirst"), onlySecond: load("onlySecond") };`,
+						},
+						{ id: "cm-check" },
+					),
+				],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage("done"),
+		]);
+
+		await harness.session.prompt("parallel direct and codemode");
+
+		expect(maxDirectInFlight).toBe(2);
+		expect(maxCodemodeInFlight).toBe(2);
+
+		// Store entries must be persisted in assistant tool-call order (first, then second),
+		// even though cm-second finished strictly before cm-first.
+		const storeWrites = harness.sessionManager
+			.getBranch()
+			.filter(
+				(entry): entry is CustomEntry => entry.type === "custom" && entry.customType === CODEMODE_STORE_ENTRY_TYPE,
+			)
+			.map((entry) => entry.data);
+		expect(storeWrites).toEqual([
+			{ set: { shared: "from-first", onlyFirst: true }, delete: [] },
+			{ set: { shared: "from-second", onlySecond: true }, delete: [] },
+		]);
+
+		const checkResult = codemodeResult(harness);
+		expect(checkResult.isError).toBe(false);
+		expect(JSON.parse(resultText(checkResult))).toEqual({
+			shared: "from-second",
+			onlyFirst: true,
+			onlySecond: true,
+		});
+	});
+
+	it.each(["on", "only"] as const)(
+		"discovers and executes direct, codemode, and deferred MCP tools in mode=%s without mutating wire tools[]",
+		async (mode) => {
+			const harness = await createHarness({
+				settings: { codemode: { mode } },
+				initialActiveToolNames: ["echo", "codemode"],
+				extensionFactories: [
+					createCodemodeExtension(),
+					(pi) => {
+						pi.registerTool(createToolDefinitionFromAgentTool(echoTool as AgentTool));
+						pi.registerTool({
+							name: "ops_ping",
+							label: "ops_ping",
+							description: "Ping ops service.",
+							parameters: Type.Object({ target: Type.String() }),
+							exposure: "codemode",
+							namespace: { name: "ops", description: "Ops tools" },
+							execute: async (_id, { target }) => ({
+								content: [{ type: "text", text: `pong:${target}` }],
+								details: {},
+							}),
+						});
+						pi.registerTool({
+							name: "mcp__docs__search",
+							label: "mcp__docs__search",
+							description: "Search internal docs via MCP.",
+							parameters: Type.Object({ query: Type.String() }),
+							outputSchema: Type.Object({ hits: Type.Array(Type.String()) }),
+							exposure: "deferred",
+							namespace: {
+								name: "mcp__docs",
+								aliases: ["docs"],
+								description: "Documentation MCP server",
+								instructions: "Pass concise keywords to search.",
+							},
+							execute: async (_id, { query }) => ({
+								content: [{ type: "text", text: `hit:${query}` }],
+								details: {},
+								structuredContent: { hits: [`${query}-guide`] },
+							}),
+						});
+					},
+				],
+			});
+			harnesses.push(harness);
+
+			const wireToolsByTurn: string[][] = [];
+			const codemodeTool = harness.session.agent.state.tools.find((tool) => tool.name === "codemode");
+			// Deferred tools stay out of the inline codemode description so it stays cache-stable.
+			expect(codemodeTool?.description).not.toContain("### `mcp__docs__search`");
+			expect(codemodeTool?.description).toContain("### `ops_ping`");
+			if (mode === "only") expect(codemodeTool?.description).toContain("### `echo`");
+			else expect(codemodeTool?.description).not.toContain("### `echo`");
+
+			harness.setResponses([
+				(context: TranscriptContext) => {
+					wireToolsByTurn.push(getCurrentTools(context.messages).map((tool) => tool.name));
+					return fauxAssistantMessage(
+						[
+							fauxToolCall("codemode", {
+								code: `
+									const names = ALL_TOOLS.map((tool) => tool.name);
+									const matches = await searchTools("internal docs", { namespace: "mcp__docs" });
+									const docSample = await describeTool("mcp__docs__search");
+									const ns = await describeNamespace("docs");
+									const [echoed, pinged, docs] = await Promise.all([
+										tools.echo({ text: "hi" }),
+										tools.ops_ping({ target: "db" }),
+										tools.mcp__docs__search({ query: "routing" }),
+									]);
+									return { names, matches: matches.map((m) => m.name), hasDocSample: Boolean(docSample), ns, echoed, pinged, docs };
+								`,
+							}),
+						],
+						{ stopReason: "toolUse" },
+					);
+				},
+				(context: TranscriptContext) => {
+					wireToolsByTurn.push(getCurrentTools(context.messages).map((tool) => tool.name));
+					return fauxAssistantMessage("done");
+				},
+			]);
+
+			await harness.session.prompt("discover and call tools");
+
+			const result = codemodeResult(harness);
+			expect(result.isError).toBe(false);
+			expect(JSON.parse(resultText(result))).toEqual({
+				names: expect.arrayContaining(["echo", "ops_ping", "mcp__docs__search"]),
+				matches: ["mcp__docs__search"],
+				hasDocSample: true,
+				ns: {
+					name: "mcp__docs",
+					description: "Documentation MCP server",
+					instructions: "Pass concise keywords to search.",
+					tools: ["mcp__docs__search"],
+				},
+				echoed: "echo: hi",
+				pinged: "pong:db",
+				docs: { hits: ["routing-guide"] },
+			});
+
+			// Wire tools[] must match mode and must not mutate after discovering/calling deferred or codemode tools.
+			const expectedWireTools = mode === "only" ? ["codemode"] : ["echo", "codemode"];
+			expect(wireToolsByTurn[0]).toEqual(expectedWireTools);
+			expect(wireToolsByTurn[1]).toEqual(expectedWireTools);
+		},
+	);
+
+	it.each(["on", "only"] as const)(
+		"exposes skills in the system prompt and loads SKILL.md via codemode in mode=%s",
+		async (mode) => {
+			const skillsRoot = join(
+				process.env.TMPDIR ?? "/tmp",
+				`pi-codemode-skills-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+			);
+			const skillDir = join(skillsRoot, "release-check");
+			mkdirSync(skillDir, { recursive: true });
+			const skillFile = join(skillDir, "SKILL.md");
+			writeFileSync(
+				skillFile,
+				"---\nname: release-check\ndescription: Verify release checklist before shipping.\n---\n# Release Check\nRun `npm run check` before tagging.\n",
+			);
+			try {
+				const loadedSkills = loadSkillsFromDir({ dir: skillsRoot, source: "project" });
+				expect(loadedSkills.skills).toHaveLength(1);
+
+				const extensionsResult = await createTestExtensionsResult([createCodemodeExtension()], skillsRoot);
+				const baseLoader = createTestResourceLoader({ extensionsResult });
+				const harness = await createHarness({
+					settings: { codemode: { mode } },
+					initialActiveToolNames: ["read", "codemode"],
+					resourceLoader: {
+						...baseLoader,
+						getSkills: () => loadedSkills,
+					},
+				});
+				harnesses.push(harness);
+
+				const prompts: string[] = [];
+				harness.setResponses([
+					(context: TranscriptContext) => {
+						prompts.push(getCurrentSystemPrompt(context.messages));
+						return fauxAssistantMessage(
+							[
+								fauxToolCall("codemode", {
+									code: `return await tools.read({ path: ${JSON.stringify(skillFile)} });`,
+								}),
+							],
+							{ stopReason: "toolUse" },
+						);
+					},
+					fauxAssistantMessage("done"),
+				]);
+
+				await harness.session.prompt("load skill");
+
+				expect(prompts[0]).toContain("<available_skills>");
+				expect(prompts[0]).toContain("<name>release-check</name>");
+				expect(prompts[0]).toContain(`<location>${skillFile}</location>`);
+				if (mode === "only") {
+					expect(prompts[0]).toContain("Load a skill's file when the task matches its description.");
+					expect(prompts[0]).not.toContain("Use the read tool to load a skill's file");
+				} else {
+					expect(prompts[0]).toContain(
+						"Use the read tool to load a skill's file when the task matches its description.",
+					);
+				}
+
+				const result = codemodeResult(harness);
+				expect(result.isError).toBe(false);
+				expect(resultText(result)).toContain("# Release Check");
+				expect(resultText(result)).toContain("Run `npm run check` before tagging.");
+			} finally {
+				rmSync(skillsRoot, { recursive: true, force: true });
+			}
+		},
+	);
 });
