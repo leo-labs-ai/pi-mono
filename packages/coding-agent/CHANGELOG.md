@@ -9,6 +9,8 @@ This package's release notes are split:
 
 ## Unreleased
 
+- `pi session-history` keeps a moved project's earlier sessions. Run `pi session-history --moved-from /old/path` from the new directory to record the move; it refuses while the old directory still exists and never moves or edits transcripts. `pi session-history` prints the transcript paths for the current project and its recorded moves ([#716](https://github.com/leo-labs-ai/pi-mono/pull/716)).
+
 - Code Mode groups open before the first result and show a compact status with optional shimmer. ([#710](https://github.com/leo-labs-ai/pi-mono/issues/710)).
 
 - Fix: `marked` is declared only as a production dependency. It was also listed under `devDependencies`, so a lockfile could mark the coding-agent copy dev-only and `npm ci --omit=dev` installs dropped it, failing at startup with "requires marked" ([#693](https://github.com/leo-labs-ai/pi-mono/issues/693)).
