@@ -1,0 +1,46 @@
+name: PMF-12 native Linux and runsc
+on:
+  push:
+    branches: [pmf12/runsc-v18]
+permissions:
+  contents: read
+concurrency:
+  group: pmf12-runsc-v18
+  cancel-in-progress: false
+jobs:
+  same-vm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Check out diagnostic and exact source ancestry
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: diagnostic
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Check out upstream v1.7.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: earendil-works/pi
+          ref: fb0fe823539f6d04850f6e34748c01f01f212e1f
+          path: upstream-17
+          persist-credentials: false
+      - name: Install and record pinned runsc on this disposable VM
+        shell: bash
+        run: bash diagnostic/.github/pmf12-runsc/install-runtime.sh
+      - name: Build exact inputs and compare both orders
+        shell: bash
+        timeout-minutes: 160
+        run: bash diagnostic/.github/pmf12-runsc/compare.sh diagnostic upstream-17
+      - name: Restore the VM runtime configuration
+        if: always()
+        shell: bash
+        run: bash diagnostic/.github/pmf12-runsc/restore-runtime.sh
+      - name: Save raw logs, timings and terminal exits
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pmf12-runsc-v18-logs
+          path: ${{ runner.temp }}/pmf12-runsc-logs
+          if-no-files-found: error
+          retention-days: 7
