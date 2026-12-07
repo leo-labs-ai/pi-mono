@@ -73,7 +73,7 @@ describe("unresolved initial active tools", () => {
 		const { session } = await createAgentSession({
 			cwd: tempDir,
 			agentDir,
-			model: getModel("anthropic", "claude-sonnet-4-5")!,
+			model: getModel("anthropic", "claude-sonnet-4-6")!,
 			settingsManager,
 			sessionManager: SessionManager.inMemory(tempDir),
 			resourceLoader,
@@ -81,7 +81,7 @@ describe("unresolved initial active tools", () => {
 			excludeTools: options?.excludeTools,
 		});
 		sessions.push(session);
-		expect(session.model).toMatchObject({ provider: "anthropic", id: "claude-sonnet-4-5" });
+		expect(session.model).toMatchObject({ provider: "anthropic", id: "claude-sonnet-4-6" });
 		return { session, extensionPaths };
 	}
 

@@ -6,7 +6,7 @@ import { type ConversationView, type EntryId, type EntryRecord, ROOT_CONVERSATIO
 import type { JsonValue } from "@p2/app/v1";
 import { Artifacts } from "../../plugins/artifacts/contract.ts";
 import artifactsTui from "../../plugins/artifacts/tui.ts";
-import { CHAT_PARTICIPANT, Chat, type ModelMeta } from "../../plugins/chat/contract.ts";
+import { Chat, type ModelMeta } from "../../plugins/chat/contract.ts";
 import chatTui from "../../plugins/chat/tui.ts";
 import { ChatMode } from "../../plugins/chat-mode/contract.ts";
 import chatModeTui from "../../plugins/chat-mode/tui.ts";
@@ -17,7 +17,7 @@ import { Envs } from "../../plugins/envs/contract.ts";
 import envsTui from "../../plugins/envs/tui.ts";
 import { LogNotices, Logs } from "../../plugins/logs/contract.ts";
 import logsTui from "../../plugins/logs/tui.ts";
-import { PORTS_OWNER, Ports } from "../../plugins/ports/contract.ts";
+import { Ports } from "../../plugins/ports/contract.ts";
 import portsTui from "../../plugins/ports/tui.ts";
 import { SentFiles } from "../../plugins/send-file/contract.ts";
 import sendFileTui from "../../plugins/send-file/tui.ts";
@@ -95,7 +95,7 @@ function fixture(
 			(_input, _principal, self) => ({
 				sessions: self.state([SESSION]),
 			}),
-			["sessions"],
+			["guest"],
 		],
 		[
 			Subagents,
@@ -104,7 +104,7 @@ function fixture(
 					s: options.children ?? [],
 				}),
 			}),
-			["children"],
+			["viewer"],
 		],
 		[
 			SessionMetrics,
@@ -148,7 +148,7 @@ function fixture(
 					dequeueOwn: () => ({ restored: [], skipped: 0 }),
 				};
 			},
-			() => (options.viewer ? [] : CHAT_PARTICIPANT),
+			() => (options.viewer ? [] : ["participant"]),
 		],
 		[
 			Drafts,
@@ -186,7 +186,7 @@ function fixture(
 					},
 				};
 			},
-			["set", "rename"],
+			["owner"],
 		],
 	];
 	return {
@@ -405,7 +405,7 @@ function ownerStubs(calls: Calls) {
 					s: { running: false, error: "worker exited with code 1", tasks: 0, busy: [] },
 				}),
 			}),
-			["statuses"],
+			["viewer"],
 		],
 		[
 			WorkerControl,
@@ -428,6 +428,7 @@ function ownerStubs(calls: Calls) {
 					},
 				]),
 				failure: self.state(null),
+				machines: self.state({ kind: "signedOut" }),
 				test: ({ name }: { name: string }) => {
 					record("test", name);
 					return {
@@ -487,7 +488,7 @@ function ownerStubs(calls: Calls) {
 					record("setPublic", args);
 				},
 			}),
-			PORTS_OWNER,
+			["owner"],
 		],
 		[GuestPresence, () => ({})],
 		[
@@ -1018,7 +1019,7 @@ function artifactStubs(
 					},
 				};
 			},
-			["artifacts"],
+			["viewer"],
 		],
 	];
 }

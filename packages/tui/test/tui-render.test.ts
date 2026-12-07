@@ -330,7 +330,7 @@ describe("TUI overwide line clamp without configured log directory", () => {
 
 			component.lines = ["ok", "x".repeat(60)];
 			tui.renderNow();
-			assert.deepEqual((await terminal.flushAndGetViewport()).slice(0, 2), ["ok", "x".repeat(39) + "…"]);
+			assert.deepEqual((await terminal.flushAndGetViewport()).slice(0, 2), ["ok", `${"x".repeat(39)}…`]);
 			assert.equal(terminalStops, 0);
 		} finally {
 			tui.stop();
@@ -1160,6 +1160,7 @@ describe("TUI fake cursor", () => {
 		const tui: TUI = new TuiMainScreen(terminal);
 		const input = new Input();
 		input.setValue("abc");
+		input.handleInput("\x01"); // Ctrl+A: the cursor on "a"
 		tui.addChild(input);
 		tui.setFocus(input);
 		tui.start();
@@ -1180,6 +1181,7 @@ describe("TUI fake cursor", () => {
 		const tui: TUI = new TuiMainScreen(terminal, true);
 		const input = new Input();
 		input.setValue("abc");
+		input.handleInput("\x01"); // Ctrl+A: the cursor on "a"
 		tui.addChild(input);
 		tui.start();
 		await terminal.waitForRender();
