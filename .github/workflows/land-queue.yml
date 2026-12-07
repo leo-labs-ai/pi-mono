@@ -36,7 +36,7 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: "*/30 * * * *" # fallback for missed events
+    - cron: "17 */6 * * *" # fallback for missed events; label, CI, review and push events drive the queue
   workflow_dispatch:
 
 permissions: {}
