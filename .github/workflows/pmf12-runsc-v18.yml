@@ -1,4 +1,4 @@
-name: PMF-12 native Linux and runsc
+name: Merge upstream pi 1.7.0 into the pii fork and promote · Hosted setup
 on:
   push:
     branches: [pmf12/runsc-v18]
@@ -16,7 +16,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: diagnostic
-          fetch-depth: 3
+          # The diagnostic branch can gain commits; do not shallow-cut the pinned merge.
+          fetch-depth: 0
           persist-credentials: false
       - name: Check out upstream v1.7.0
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -25,10 +26,7 @@ jobs:
           ref: fb0fe823539f6d04850f6e34748c01f01f212e1f
           path: upstream-17
           persist-credentials: false
-      - name: Install and record pinned runsc on this disposable VM
-        shell: bash
-        run: bash diagnostic/.github/pmf12-runsc/install-runtime.sh
-      - name: Build exact inputs and compare both orders
+      - name: Verify inputs, build images, then compare both runtimes
         shell: bash
         timeout-minutes: 160
         run: bash diagnostic/.github/pmf12-runsc/compare.sh diagnostic upstream-17

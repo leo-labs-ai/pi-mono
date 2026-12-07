@@ -14,11 +14,19 @@ f17=953420dc4784a5543635db91032211bd3a6c7c25
 u17=fb0fe823539f6d04850f6e34748c01f01f212e1f
 u18=867444aa64f64a5dd69efe74a620530fa5fd37ea
 f18=0329cd4adad6d98fefaf803728980793719b7182
-git -C "$source_repo" merge-base --is-ancestor "$f18" HEAD
-[[ $(git -C "$source_repo" rev-parse HEAD) == "$GITHUB_SHA" ]]
-[[ $(git -C "$source_repo" show -s --format=%P "$f18") == "$f17 $u18" ]]
-[[ $(git -C "$source_repo" rev-parse "$f18^{tree}") == bea694ccd9fdba39d211299fbcc976da344a1a31 ]]
-[[ $(git -C "$old_upstream" rev-parse HEAD) == "$u17" ]]
+fail_setup() { printf 'Hosted setup: %s\n' "$*" >&2; exit 1; }
+git -C "$source_repo" merge-base --is-ancestor "$f18" HEAD ||
+  fail_setup "missing pinned fork merge $f18 in diagnostic ancestry; use a full checkout"
+[[ $(git -C "$source_repo" rev-parse HEAD) == "$GITHUB_SHA" ]] ||
+  fail_setup "diagnostic checkout does not match $GITHUB_SHA"
+parents=$(git -C "$source_repo" show -s --format=%P "$f18")
+[[ "$parents" == "$f17 $u18" ]] ||
+  fail_setup "fork merge $f18 expected parents $f17 $u18; got '$parents'; check checkout depth"
+[[ $(git -C "$source_repo" rev-parse "$f18^{tree}") == bea694ccd9fdba39d211299fbcc976da344a1a31 ]] ||
+  fail_setup "fork merge tree does not match the pinned input"
+[[ $(git -C "$old_upstream" rev-parse HEAD) == "$u17" ]] ||
+  fail_setup "upstream checkout does not match $u17"
+echo 'Hosted setup: pinned inputs verified'
 cpus=$(python3 -c 'import os; a=sorted(os.sched_getaffinity(0)); assert len(a)>=2; print(",".join(map(str,a[:2])))')
 printf 'diagnostic=%s\ncpuset=%s cpu_quota=2 memory=3g memory_swap=3g tmpfs=/probe-tmp:64m network=none workers=2\n' "$GITHUB_SHA" "$cpus" > "$logs/policy.txt"
 git -C "$source_repo" show -s --format=raw HEAD "$f18" "$f17" "$u18" > "$logs/source-commits.txt"
@@ -41,6 +49,8 @@ for pair in "fork17 $f17" "upstream17 $u17" "fork18 $f18" "upstream18 $u18"; do
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$label" "$sha" "$tree" "$lock_hash" "$source_hash" "$image" >> "$logs/inputs.tsv"
   rm -- "$context/source.tar"
 done
+# Leave Docker's daemon settings untouched if checkout or image setup fails.
+bash "$recipe/install-runtime.sh"
 metrics() {
   date -u '+%FT%TZ'
   for f in /proc/loadavg /proc/pressure/{cpu,memory,io} /sys/fs/cgroup/{cpu.stat,memory.events}; do
