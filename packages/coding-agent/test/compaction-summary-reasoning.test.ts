@@ -725,4 +725,85 @@ describe("generateSummary reasoning options", () => {
 		expect(result.summary).toContain("## Early Progress");
 		expect(result.summary).toContain("## Context for Suffix");
 	});
+
+	describe("cache-safe summary output room", () => {
+		const preparation: CompactionPreparation = {
+			firstKeptEntryId: "entry-keep",
+			messagesToSummarize: messages,
+			turnPrefixMessages: [],
+			isSplitTurn: false,
+			tokensBefore: 218000,
+			fileOps: { read: new Set(), written: new Set(), edited: new Set() },
+			settings: { enabled: true, reserveTokens: 16384, keepRecentTokens: 20000 },
+		};
+
+		function compactWithLiveTranscript(transcript: Message[]) {
+			return compact(
+				preparation,
+				createModel(false, 64000),
+				"test-key",
+				undefined,
+				undefined,
+				undefined,
+				undefined,
+				undefined,
+				undefined,
+				undefined,
+				undefined,
+				"live-session-id",
+				{ messages: transcript },
+			);
+		}
+
+		it("uses the standalone summary when the live transcript leaves no output room", async () => {
+			// A turn pushed the live context to 218k on a 200k model. Replaying it left no room
+			// (max_tokens clamped to 1), so every compaction retry stopped on the token cap.
+			const overfullTranscript: Message[] = [
+				...liveTranscript,
+				{ ...mockSummaryResponse, usage: { ...mockSummaryResponse.usage, input: 218000, totalTokens: 218000 } },
+			];
+
+			const result = await compactWithLiveTranscript(overfullTranscript);
+
+			expect(completeSimpleMock).toHaveBeenCalledTimes(1);
+			expect(getTextFromSummaryPromptCall(0)).toContain("<conversation>");
+			expect(completeSimpleMock.mock.calls[0][2]).toMatchObject({ cacheRetention: "none" });
+			expect(result.summary).toContain("Test summary");
+		});
+
+		it("keeps the cache-safe summary when the live transcript leaves room", async () => {
+			await compactWithLiveTranscript(liveTranscript);
+
+			expect(completeSimpleMock).toHaveBeenCalledTimes(1);
+			expect(getTextFromSummaryPromptCall(0)).not.toContain("<conversation>");
+		});
+
+		it("retries with the standalone summary when the cache-safe summary hits the token cap", async () => {
+			completeSimpleMock.mockResolvedValueOnce({
+				...mockSummaryResponse,
+				stopReason: "length",
+				content: [{ type: "text", text: "partial" }],
+			});
+
+			const result = await compactWithLiveTranscript(liveTranscript);
+
+			expect(completeSimpleMock).toHaveBeenCalledTimes(2);
+			expect(getTextFromSummaryPromptCall(0)).not.toContain("<conversation>");
+			expect(getTextFromSummaryPromptCall(1)).toContain("<conversation>");
+			expect(result.summary).toContain("Test summary");
+		});
+
+		it("does not retry a standalone summary that hits the token cap", async () => {
+			completeSimpleMock.mockResolvedValue({
+				...mockSummaryResponse,
+				stopReason: "length",
+				content: [{ type: "text", text: "partial" }],
+			});
+
+			await expect(compact(preparation, createModel(false), "test-key")).rejects.toThrow(
+				"generation hit the token cap",
+			);
+			expect(completeSimpleMock).toHaveBeenCalledTimes(1);
+		});
+	});
 });

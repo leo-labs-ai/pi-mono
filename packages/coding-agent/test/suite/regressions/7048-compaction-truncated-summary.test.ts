@@ -40,9 +40,27 @@ describe("#7048 truncated compaction summaries", () => {
 	it("does not persist a length-limited summary", async () => {
 		harness = await createHarness();
 		seedCompactableSession(harness);
-		harness.setResponses([fauxAssistantMessage("partial summar", { stopReason: "length" })]);
+		// The cache-safe summary is retried once in the standalone shape; both stop on the cap.
+		harness.setResponses([
+			fauxAssistantMessage("partial summar", { stopReason: "length" }),
+			fauxAssistantMessage("partial summar", { stopReason: "length" }),
+		]);
 
 		await expect(harness.session.compact()).rejects.toThrow("generation hit the token cap");
 		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toHaveLength(0);
+	});
+
+	it("recovers when only the cache-safe summary hits the token cap", async () => {
+		harness = await createHarness();
+		seedCompactableSession(harness);
+		harness.setResponses([
+			fauxAssistantMessage("partial summar", { stopReason: "length" }),
+			fauxAssistantMessage("## Goal\nStandalone summary"),
+		]);
+
+		await harness.session.compact();
+		const compactions = harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction");
+		expect(compactions).toHaveLength(1);
+		expect(compactions[0]).toMatchObject({ summary: expect.stringContaining("Standalone summary") });
 	});
 });

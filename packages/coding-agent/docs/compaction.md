@@ -20,7 +20,7 @@ Pi has two summarization mechanisms:
 | Compaction | Context exceeds threshold, or `/compact` | Summarize old messages to free up context |
 | Branch summarization | `/tree` navigation | Preserve context when switching branches |
 
-Both use closely related structured formats and track file operations cumulatively. Branch summaries and standalone summarization requests (`generateSummary` without a cache-safe context) disable prompt-cache writes because those one-off prompts are unlikely to be reused. The session's own compaction is cache-safe instead: it replays the live transcript and reads the prompt cache the main loop already wrote (see [Cache-safe compaction](#cache-safe-compaction)).
+Both use closely related structured formats and track file operations cumulatively. Branch summaries and standalone summarization requests (`generateSummary` without a cache-safe context) disable prompt-cache writes because those one-off prompts are unlikely to be reused. The session's own compaction is cache-safe instead: it replays the live transcript and reads the prompt cache the main loop already wrote, unless that replay would leave too little output room (see [Cache-safe compaction](#cache-safe-compaction)).
 
 ## Compaction
 
@@ -293,7 +293,7 @@ Thinking blocks are omitted. Providers return summaries of the real reasoning, a
 
 Tool results are truncated to 2000 characters during serialization. Content beyond that limit is replaced with a marker indicating how many characters were truncated. This keeps summarization requests within reasonable token budgets, since tool results (especially from `read` and `bash`) are typically the largest contributors to context size.
 
-Serialization is used by branch summaries and by `generateSummary`/`compact` callers that do not pass a cache-safe context. The session's own compaction does not serialize; see below.
+Serialization is used by branch summaries and by `generateSummary`/`compact` callers that do not pass a cache-safe context. The session's own compaction serializes only when it falls back from the cache-safe request; see below.
 
 ### Cache-safe compaction
 
@@ -302,6 +302,8 @@ Fork behavior. When `AgentSession` compacts, the summarization request replays t
 1. The session runs the agent's `transformContext` and `convertToLlm` over `agent.state.messages`, exactly as the main loop does before a provider call, and passes the result to `compact()` as `cacheSafeContext: { messages }`.
 2. `compact()` appends one user message with the summary instruction (`CACHE_SAFE_SUMMARIZATION_PROMPT`, or `CACHE_SAFE_TURN_PREFIX_SUMMARIZATION_PROMPT` with a short boundary excerpt for split turns) and sends that context unchanged.
 3. The request keeps the agent's `sessionId` and uses the same cache retention as the main loop (`PI_CACHE_RETENTION=long` or the default short retention), so providers that key cache affinity on the session read the prefix the main loop already wrote.
+
+The replay sends the whole live context, not just the part being summarized, so it only works while that context leaves output room. When a turn pushes the context to or past the window (for example 218k tokens on a 200k model), the request would get `max_tokens` = 1 and stop with `length` on every retry. `compact()` therefore uses the standalone, serialized request when the replay would leave fewer than 8192 output tokens (or `model.maxTokens`, if lower), and retries once standalone when a cache-safe request still stops with `length`. A standalone `length` stop fails compaction and nothing is persisted. At the normal threshold a 200k model has about 12k tokens of room, so routine compactions stay cache-safe.
 
 Compaction summaries never enable thinking, regardless of the session's thinking level. Providers count thinking inside `max_tokens`, so on a near-full context a high session level (for example xhigh) would spend the summary's output allowance on thinking and fail compaction with a `length` stop. Summary requests also set no output cap of their own: pi-ai applies the model's output limit, clamped to the room left in the context window. The summary prompt, not `max_tokens`, governs summary length.
 

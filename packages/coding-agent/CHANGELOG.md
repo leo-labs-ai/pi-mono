@@ -9,6 +9,8 @@ This package's release notes are split:
 
 ## Unreleased
 
+- Fix: compaction no longer fails in a loop with "generation hit the token cap" once a turn pushes the context past the model window. The cache-safe summary request replays the whole live transcript, so at 218k tokens on a 200k model it was left with `max_tokens` = 1. Compaction now uses the standalone summary request when the replay would leave under 8k output tokens, and retries once standalone when a cache-safe summary stops on the token cap ([#722](https://github.com/leo-labs-ai/pi-mono/pull/722)).
+
 - Fix: a codemode `store()` write over the size limits, such as "store is full" after earlier scripts filled the store, no longer fails the whole script and loses its tool results and output. The write is skipped, `store()` returns `false`, and a warning names the key, its size, the space used, and the largest stored keys. Docs and the tool description now say the store lasts for the session branch until keys are deleted, and steer scripts away from storing raw tool output ([#692](https://github.com/leo-labs-ai/pi-mono/issues/692)).
 
 - `pi session-history` keeps a moved project's earlier sessions. Run `pi session-history --moved-from /old/path` from the new directory to record the move; it refuses while the old directory still exists and never moves or edits transcripts. `pi session-history` prints the transcript paths for the current project and its recorded moves ([#716](https://github.com/leo-labs-ai/pi-mono/pull/716)).

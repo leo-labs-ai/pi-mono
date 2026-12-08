@@ -15,6 +15,7 @@ import {
 	retryAssistantCall,
 	uuidv7,
 } from "@leo-labs-ai/pi-ai";
+import { clampMaxTokensToContext } from "@leo-labs-ai/pi-ai/api/simple-options";
 import type {
 	AssistantMessage,
 	Message,
@@ -706,6 +707,48 @@ export function getSummarizationFailure(response: AssistantMessage, label: strin
 }
 
 /**
+ * Thrown when a summary request stops on the output cap. `compact()` retries a cache-safe
+ * request that fails this way with the standalone shape, which leaves far more output room.
+ */
+export class SummarizationLengthError extends Error {}
+
+function throwSummarizationFailure(response: AssistantMessage, label: string): void {
+	const failure = getSummarizationFailure(response, label);
+	if (!failure) return;
+	if (response.stopReason === "length") throw new SummarizationLengthError(failure);
+	throw new Error(failure);
+}
+
+/**
+ * Output room a cache-safe summary request must leave before it is attempted.
+ *
+ * The cache-safe request replays the whole live transcript, so its input is the full context,
+ * not just the part being summarized. When a turn pushes the context to or past the window
+ * (for example a 218k-token transcript on a 200k model), `clampMaxTokensToContext` leaves no
+ * room and the provider stops at max_tokens = 1 with a length stop. Every retry (threshold,
+ * overflow recovery, manual /compact) replays the same transcript, so compaction can never
+ * succeed. Below this room the standalone request is used instead: it serializes only the
+ * messages being summarized, with tool results truncated, so it is much smaller.
+ *
+ * At the normal threshold (window - reserveTokens) a 200k model still has about 12k of room,
+ * which stays on the cache-safe path.
+ */
+const MIN_CACHE_SAFE_SUMMARY_OUTPUT_TOKENS = 8192;
+
+function cacheSafeSummaryHasRoom(
+	model: Model<any>,
+	cacheSafeContext: CacheSafeCompactionContext,
+	customInstructions: string | undefined,
+): boolean {
+	const context = buildCacheSafeSummarizationContext(
+		cacheSafeContext,
+		buildCacheSafeSummaryPrompt(customInstructions),
+	);
+	const room = clampMaxTokensToContext(model, context, model.maxTokens);
+	return room >= Math.min(MIN_CACHE_SAFE_SUMMARY_OUTPUT_TOKENS, model.maxTokens);
+}
+
+/**
  * Builds the request options for a summarization call.
  *
  * `cacheSafe` selects between the two compaction shapes, which have opposite cache needs:
@@ -928,10 +971,7 @@ export async function generateSummaryWithUsage(
 
 	const response = await completeSummarization(model, context, completionOptions, streamFn, retry, callbacks);
 
-	const failure = getSummarizationFailure(response, "Summarization");
-	if (failure) {
-		throw new Error(failure);
-	}
+	throwSummarizationFailure(response, "Summarization");
 	if (response.content.some((block) => block.type === "toolCall")) {
 		throw new Error("Summarization attempted to call a tool");
 	}
@@ -1180,17 +1220,60 @@ export async function compact(
 	} = preparation;
 
 	// Generate summaries and merge into one
-	let summary: string;
-	let summaryUsage: Usage;
-
-	if (isSplitTurn && turnPrefixMessages.length > 0) {
-		let historyText = "No prior history.";
-		let historyUsage: Usage | undefined;
-		if (messagesToSummarize.length > 0 || previousSummary) {
-			// A decision in the split-turn prefix can resolve a blocker in the checkpoint.
-			// Cache-safe requests already see that evidence; standalone requests need it explicitly.
-			const historyResult = await generateSummaryWithUsage(
-				cacheSafeContext ? messagesToSummarize : [...messagesToSummarize, ...turnPrefixMessages],
+	const summarize = async (
+		replay: CacheSafeCompactionContext | undefined,
+	): Promise<{ summary: string; usage: Usage }> => {
+		if (isSplitTurn && turnPrefixMessages.length > 0) {
+			let historyText = "No prior history.";
+			let historyUsage: Usage | undefined;
+			if (messagesToSummarize.length > 0 || previousSummary) {
+				// A decision in the split-turn prefix can resolve a blocker in the checkpoint.
+				// Cache-safe requests already see that evidence; standalone requests need it explicitly.
+				const historyResult = await generateSummaryWithUsage(
+					replay ? messagesToSummarize : [...messagesToSummarize, ...turnPrefixMessages],
+					model,
+					undefined,
+					apiKey,
+					headers,
+					signal,
+					customInstructions,
+					previousSummary,
+					thinkingLevel,
+					streamFn,
+					env,
+					retry,
+					callbacks,
+					sessionId,
+					replay,
+				);
+				historyText = historyResult.text;
+				historyUsage = historyResult.usage;
+			}
+			const turnPrefixResult = await generateTurnPrefixSummary(
+				turnPrefixMessages,
+				model,
+				undefined,
+				apiKey,
+				headers,
+				env,
+				signal,
+				thinkingLevel,
+				streamFn,
+				retry,
+				callbacks,
+				sessionId,
+				replay,
+				customInstructions,
+			);
+			// Merge into single summary
+			return {
+				summary: `${historyText}\n\n---\n\n**Turn Context (split turn):**\n\n${turnPrefixResult.text}`,
+				usage: historyUsage ? combineUsage(historyUsage, turnPrefixResult.usage) : turnPrefixResult.usage,
+			};
+		} else {
+			// Just generate history summary
+			const result = await generateSummaryWithUsage(
+				messagesToSummarize,
 				model,
 				undefined,
 				apiKey,
@@ -1204,52 +1287,26 @@ export async function compact(
 				retry,
 				callbacks,
 				sessionId,
-				cacheSafeContext,
+				replay,
 			);
-			historyText = historyResult.text;
-			historyUsage = historyResult.usage;
+			return { summary: result.text, usage: result.usage };
 		}
-		const turnPrefixResult = await generateTurnPrefixSummary(
-			turnPrefixMessages,
-			model,
-			undefined,
-			apiKey,
-			headers,
-			env,
-			signal,
-			thinkingLevel,
-			streamFn,
-			retry,
-			callbacks,
-			sessionId,
-			cacheSafeContext,
-			customInstructions,
-		);
-		// Merge into single summary
-		summary = `${historyText}\n\n---\n\n**Turn Context (split turn):**\n\n${turnPrefixResult.text}`;
-		summaryUsage = historyUsage ? combineUsage(historyUsage, turnPrefixResult.usage) : turnPrefixResult.usage;
-	} else {
-		// Just generate history summary
-		const result = await generateSummaryWithUsage(
-			messagesToSummarize,
-			model,
-			undefined,
-			apiKey,
-			headers,
-			signal,
-			customInstructions,
-			previousSummary,
-			thinkingLevel,
-			streamFn,
-			env,
-			retry,
-			callbacks,
-			sessionId,
-			cacheSafeContext,
-		);
-		summary = result.text;
-		summaryUsage = result.usage;
+	};
+
+	const replay =
+		cacheSafeContext && cacheSafeSummaryHasRoom(model, cacheSafeContext, customInstructions)
+			? cacheSafeContext
+			: undefined;
+	let generated: { summary: string; usage: Usage };
+	try {
+		generated = await summarize(replay);
+	} catch (error) {
+		// The room check uses an estimate; a cache-safe request can still stop on the cap.
+		if (!replay || signal?.aborted || !(error instanceof SummarizationLengthError)) throw error;
+		generated = await summarize(undefined);
 	}
+	let summary = generated.summary;
+	const summaryUsage = generated.usage;
 
 	// Compute file lists and append to summary
 	const { readFiles, modifiedFiles } = computeFileLists(fileOps);
@@ -1341,10 +1398,7 @@ export async function generateTurnPrefixSummary(
 		callbacks,
 	);
 
-	const failure = getSummarizationFailure(response, "Turn prefix summarization");
-	if (failure) {
-		throw new Error(failure);
-	}
+	throwSummarizationFailure(response, "Turn prefix summarization");
 	if (response.content.some((block) => block.type === "toolCall")) {
 		throw new Error("Turn prefix summarization attempted to call a tool");
 	}
