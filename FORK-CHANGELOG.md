@@ -6,6 +6,10 @@ Release numbers track the fork's GitHub Packages releases, versioned in lockstep
 
 ## [Unreleased]
 
+### Experimental async Code Mode
+
+- **Opt-in detached async Code Mode runtime seam (`default: false`).** Added a small generic `options.detached` path in `NestedToolCallRunner.execute` (keeping validation, sequential locks, and `tool_call`/`tool_result` permission hooks intact without polluting foreground turn events) and a session-scoped `CodemodeAsyncJobManager` in `packages/coding-agent/src/extensions/codemode/async-jobs.ts`. Opt in with `PI_EXPERIMENTAL_ASYNC_CODEMODE=1`, `settings.codemode.async: true`, or `/codemode-async on`; `PI_EXPERIMENTAL_ASYNC_CODEMODE=0` always disables. Enforces bounded concurrency (`1-4`), bounded detached timeout (`<= 2h`), detached interactive-tool guards (`ask_user_question`/`AskUserQuestion`/`codemode`), session-switch/shutdown cancellation, `footer-activity:set` + `codemode:rpc:stop` event-bus control, and at-most-once trailing `codemode-async-result` follow-up delivery without mutating `systemPrompt` or `tools[]`. Tests: `packages/coding-agent/test/suite/agent-session-codemode-async.test.ts`.
+
 ### Shell environment policy & parallel Code Mode store ordering
 
 - **Additive `shellEnvironmentPolicy` subprocess env scrubber.** Added `ShellEnvironmentPolicy` and `filterShellEnv()` in `packages/coding-agent/src/utils/shell.ts` (wired through `SettingsManager`, `SettingsSchema`, `BashToolOptions`, `PowerShellToolOptions`, and `AgentSession`) supporting `inherit: "all" | "core" | "none"`, `ignoreDefaultExcludes: false` (scrubbing `*KEY*`, `*SECRET*`, `*TOKEN*`), `exclude`, `includeOnly`, and `set` overrides. Omitted policy stays 100% passthrough. Tests: `shell-env-policy.test.ts`.

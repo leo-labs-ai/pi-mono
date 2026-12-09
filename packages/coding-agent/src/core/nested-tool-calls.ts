@@ -105,6 +105,11 @@ export interface NestedToolCallOptions {
 	signal?: AbortSignal;
 	/** Receives partial results of the nested tool, in addition to `tool_execution_update` events. */
 	onUpdate?: AgentToolUpdateCallback;
+	/**
+	 * Detached background call: still runs validation, permission/guard hooks, and
+	 * sequential locks, without emitting foreground turn events or retaining a scope.
+	 */
+	detached?: boolean;
 }
 
 /** `tool_execution_*` events of nested calls. */
@@ -164,6 +169,8 @@ export class NestedToolCallRunner {
 	private readonly scopes = new Map<string, CallScope>();
 	/** Serializes nested calls that must not run concurrently. */
 	private queueTail: Promise<void> = Promise.resolve();
+	/** Monotonic counter for detached background nested call ids. */
+	private detachedNextId = 1;
 
 	constructor(host: NestedToolCallHost) {
 		this.host = host;
@@ -179,6 +186,32 @@ export class NestedToolCallRunner {
 		args: unknown,
 		options: NestedToolCallOptions = {},
 	): Promise<AgentToolCallOutcome> {
+		if (options.detached) {
+			const toolCall: AgentToolCall = {
+				type: "toolCall",
+				id: `${callerId}/bg-${this.detachedNextId++}`,
+				name,
+				arguments: (args ?? {}) as AgentToolCall["arguments"],
+			};
+			const exclusive =
+				this.host.isSequential() ||
+				this.host.getTools().find((tool) => tool.name === name)?.executionMode === "sequential";
+			let release: (() => void) | undefined;
+			if (exclusive) {
+				const previous = this.queueTail;
+				this.queueTail = new Promise((resolve) => {
+					release = resolve;
+				});
+				await previous;
+			}
+			try {
+				return await this.host.runToolCall(toolCall, callerId, options.signal, async (partialResult) => {
+					options.onUpdate?.(partialResult);
+				});
+			} finally {
+				release?.();
+			}
+		}
 		let scope = this.scopes.get(callerId);
 		if (!scope) {
 			scope = { recorder: new NestedCallRecorder(), nextId: 1, holdsQueue: false };

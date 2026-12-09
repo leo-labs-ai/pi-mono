@@ -391,6 +391,12 @@ export interface ExecuteToolOptions {
 	signal?: AbortSignal;
 	/** Receives partial results of the nested tool, in addition to `tool_execution_update` events. */
 	onUpdate?: AgentToolUpdateCallback;
+	/**
+	 * Run on behalf of a detached background tool without emitting foreground turn
+	 * `tool_execution_*` events or retaining a foreground recorder scope.
+	 * Validation, `tool_call`, `tool_result`, and permission hooks still run.
+	 */
+	detached?: boolean;
 }
 
 /**

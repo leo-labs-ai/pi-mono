@@ -40,6 +40,7 @@ import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.ts";
 import type { CodemodeMode } from "../../core/settings-manager.ts";
 import { type TypeBoxAgentTool, wrapToolDefinition } from "../../core/tools/tool-definition-wrapper.ts";
 import { quotePosixArgument } from "../../utils/shell.ts";
+import type { CodemodeAsyncConfig, CodemodeAsyncJobManager } from "./async-jobs.ts";
 import { loadCodemodeExecutor } from "./execute.lazy.ts";
 import { codemodeRenderers } from "./renderer.ts";
 
@@ -78,6 +79,10 @@ export interface CodemodeToolOptions {
 	getMode?: () => CodemodeMode;
 	/** Token budget for tool declarations in the description. Default: {@link DEFAULT_CODEMODE_INLINE_BUDGET}. */
 	getInlineBudget?: () => number | undefined;
+	/** Effective experimental async codemode config (default disabled). */
+	getAsyncConfig?: () => CodemodeAsyncConfig;
+	/** Session-scoped manager owning detached async codemode jobs. */
+	asyncManager?: CodemodeAsyncJobManager;
 }
 
 const TEXT_OUTPUT_SCHEMA: CodemodeJsonSchema = { type: "string" };
@@ -110,6 +115,10 @@ export interface CodemodeToolDetails {
 	calls: CodemodeNestedCall[];
 	/** Temp file with the full text output, when the output was truncated. */
 	fullOutputPath?: string;
+	/** Job id returned immediately when the script detached into a background async job. */
+	asyncJobId?: string;
+	/** Status marker for an accepted detached async codemode job. */
+	asyncStatus?: "running";
 }
 
 export const codemodeToolSystemPromptContribution = {

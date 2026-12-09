@@ -32,6 +32,15 @@ import { combineUsage } from "../../core/usage-totals.ts";
 import { writeOutputFile } from "../../utils/output-files.ts";
 import { Bm25Ranker, createToolSearchDocument, DEFAULT_TOOL_SEARCH_LIMIT } from "../tool-search/tool.ts";
 import {
+	type CodemodeAsyncConfig,
+	type CodemodeAsyncJobState,
+	DetachLatch,
+	formatCodemodeAsyncAccepted,
+	isDetachedToolAllowed,
+	parseCodemodeAsyncOptions,
+	resolveCodemodeAsyncConfig,
+} from "./async-jobs.ts";
+import {
 	CODEMODE_DOCS_PATH,
 	CODEMODE_STORE_ENTRY_TYPE,
 	type CodemodeModelRuntime,
@@ -486,20 +495,30 @@ function toScriptValue(tool: AgentTool<any>, outcome: AgentToolCallOutcome): unk
 	return text;
 }
 
+interface SandboxExecutionOutcome {
+	readonly toolResult: AgentToolResult<CodemodeToolDetails>;
+	readonly ok: boolean;
+	readonly state: Exclude<CodemodeAsyncJobState, "running">;
+	readonly storeWrites?: CodemodeStoreEntryData;
+	readonly outputText: string;
+}
+
 /**
- * Run one script. Without a session context (a plain Agent or a direct call) scripts cannot call
- * tools, `store()` starts empty, and writes are dropped.
+ * Run the parsed script inside QuickJS, enforcing worker admission, output truncation,
+ * image persistence, and either foreground or detached nested tool execution.
  */
-export async function executeCodemode(
-	toolCallId: string,
-	input: CodemodeToolInput,
-	signal: AbortSignal | undefined,
-	onUpdate: ((result: AgentToolResult<CodemodeToolDetails>) => void) | undefined,
-	ctx: ExtensionToolContext | undefined,
-	options: CodemodeToolOptions = {},
-): Promise<AgentToolResult<CodemodeToolDetails>> {
-	const startedAt = performance.now();
-	const { code, options: sourceOptions } = parseCodemodeSource(input.code);
+async function runCodemodeInSandbox(options: {
+	toolCallId: string;
+	source: string;
+	signal: AbortSignal | undefined;
+	onUpdate: ((result: AgentToolResult<CodemodeToolDetails>) => void) | undefined;
+	ctx: ExtensionToolContext | undefined;
+	toolOptions: CodemodeToolOptions;
+	detached: boolean;
+	startedAt: number;
+}): Promise<SandboxExecutionOutcome> {
+	const { toolCallId, source, signal, onUpdate, ctx, toolOptions, detached, startedAt } = options;
+	const { code, options: sourceOptions } = parseCodemodeSource(source);
 	const calls: CodemodeNestedCall[] = [];
 	// Usage of the script's `models.*` calls. Nested tool calls report theirs through the session.
 	let modelUsage: Usage | undefined;
@@ -513,20 +532,26 @@ export async function executeCodemode(
 	};
 
 	const snapshot = (): CodemodeToolDetails => ({ calls: calls.map((call) => ({ ...call })) });
-	const publish = () => onUpdate?.({ content: [], details: snapshot() });
+	const publish = () => {
+		if (!detached) onUpdate?.({ content: [], details: snapshot() });
+	};
 	// Show the script as running before its first nested call, so the row's timer starts.
 	publish();
 
 	const callable = ctx ? getCodemodeCallableTools(ctx.tools) : [];
 	// ALL_TOOLS entries carry the declaration.
-	const guidelines = options.getToolGuidelines?.();
+	const guidelines = toolOptions.getToolGuidelines?.();
 	const samples = new Map(
 		callable.map((tool) => [tool.name, renderToolSample(toCodemodeDeclaration(tool, guidelines?.get(tool.name)))]),
 	);
+	const discoverableTools = detached ? callable.filter((tool) => isDetachedToolAllowed(tool.name)) : callable;
 	const sandboxTools: CodemodeTool[] = callable.map((tool) => ({
 		name: tool.name,
 		description: samples.get(tool.name),
 		execute: async (args, { signal: callSignal }) => {
+			if (detached && !isDetachedToolAllowed(tool.name)) {
+				throw new Error(`Tool "${tool.name}" is not permitted in a detached async codemode job`);
+			}
 			const record: CodemodeNestedCall = {
 				id: `${toolCallId}/?`,
 				name: tool.name,
@@ -538,7 +563,7 @@ export async function executeCodemode(
 			const callStartedAt = performance.now();
 			// Only tools from ctx.tools are callable, so ctx is set here.
 			if (!ctx) throw new Error("Tool calls need a session");
-			const outcome = await ctx.executeTool(tool.name, args, { signal: callSignal });
+			const outcome = await ctx.executeTool(tool.name, args, { signal: callSignal, detached });
 			record.id = outcome.toolCall.id;
 			record.durationMs = performance.now() - callStartedAt;
 			if (outcome.isError) {
@@ -566,13 +591,15 @@ export async function executeCodemode(
 				: deadline <= CODEMODE_WORKER_WAIT_MS
 					? `Script timed out: Execution timed out after ${deadline} ms while waiting for a free codemode worker`
 					: `No codemode worker became free within ${CODEMODE_WORKER_WAIT_MS / 1000} seconds. All ${maxCodemodeWorkers()} workers, shared by every session in this process, are held by other scripts. Retry after they finish.`;
+		const content: (TextContent | ImageContent)[] = [
+			{ type: "text", text: `Script failed\nWall time ${waited} seconds\nOutput:\n` },
+			{ type: "text", text: `Script error:\n${error}\n\nThe script did not start.` },
+		];
 		return {
-			content: [
-				{ type: "text", text: `Script failed\nWall time ${waited} seconds\nOutput:\n` },
-				{ type: "text", text: `Script error:\n${error}\n\nThe script did not start.` },
-			],
-			details: snapshot(),
-			isError: true,
+			toolResult: { content, details: snapshot(), isError: true },
+			ok: false,
+			state: admission === "aborted" ? "cancelled" : "timed_out",
+			outputText: content.map((block) => (block.type === "text" ? block.text : "")).join("\n"),
 		};
 	}
 	// The reservation covers the one worker this script starts. A launch that resumes after the result
@@ -586,8 +613,8 @@ export async function executeCodemode(
 			tools: sandboxTools,
 			globals: [
 				shellQuoteGlobal,
-				...createDiscoveryGlobals(callable, samples, options),
-				...(options.models && ctx
+				...createDiscoveryGlobals(discoverableTools, samples, toolOptions),
+				...(toolOptions.models && ctx
 					? createModelGlobals(ctx.modelRegistry, toolCallId, calls, publish, addModelUsage, addGeneratedImages)
 					: []),
 			],
@@ -617,10 +644,11 @@ export async function executeCodemode(
 	}
 
 	const scriptOutput = [...result.output];
+	let storeWrites: CodemodeStoreEntryData | undefined;
 	if (result.ok) {
 		const { set, delete: deleted } = result.storeWrites;
 		if (Object.keys(set).length > 0 || deleted.length > 0) {
-			options.appendEntry?.(CODEMODE_STORE_ENTRY_TYPE, { set, delete: deleted }, toolCallId);
+			storeWrites = { set, delete: deleted };
 		}
 		// pi extension: a returned value is appended like text().
 		if (result.value !== undefined) scriptOutput.push({ type: "text", text: valueText(result.value) });
@@ -645,11 +673,202 @@ export async function executeCodemode(
 	const header = `${result.ok ? "Script completed" : "Script failed"}\nWall time ${wallTime} seconds\nOutput:\n`;
 	const details = snapshot();
 	if (truncated.fullOutputPath) details.fullOutputPath = truncated.fullOutputPath;
+	const content: (TextContent | ImageContent)[] = [{ type: "text", text: header }, ...output];
+	const state: Exclude<CodemodeAsyncJobState, "running"> = result.ok
+		? "completed"
+		: result.error.kind === "timeout"
+			? "timed_out"
+			: result.error.kind === "aborted"
+				? "cancelled"
+				: "failed";
 	return {
-		content: [{ type: "text", text: header }, ...output],
-		details,
-		...(modelUsage ? { usage: modelUsage } : {}),
-		...(result.ok ? {} : { isError: true }),
+		toolResult: {
+			content,
+			details,
+			...(modelUsage ? { usage: modelUsage } : {}),
+			...(result.ok ? {} : { isError: true }),
+		},
+		ok: result.ok,
+		state,
+		storeWrites,
+		outputText: content
+			.filter((block): block is TextContent => block.type === "text")
+			.map((block) => block.text)
+			.join("\n"),
+	};
+}
+
+/**
+ * Run one script. Without a session context (a plain Agent or a direct call) scripts cannot call
+ * tools, `store()` starts empty, and writes are dropped.
+ */
+export async function executeCodemode(
+	toolCallId: string,
+	input: CodemodeToolInput,
+	signal: AbortSignal | undefined,
+	onUpdate: ((result: AgentToolResult<CodemodeToolDetails>) => void) | undefined,
+	ctx: ExtensionToolContext | undefined,
+	options: CodemodeToolOptions = {},
+): Promise<AgentToolResult<CodemodeToolDetails>> {
+	const startedAt = performance.now();
+	const asyncConfig: CodemodeAsyncConfig = options.getAsyncConfig?.() ?? resolveCodemodeAsyncConfig(undefined);
+	const parsedAsync = parseCodemodeAsyncOptions(input.code, asyncConfig);
+
+	if (parsedAsync.detach.kind === "blocking") {
+		const outcome = await runCodemodeInSandbox({
+			toolCallId,
+			source: parsedAsync.hostSource,
+			signal,
+			onUpdate,
+			ctx,
+			toolOptions: options,
+			detached: false,
+			startedAt,
+		});
+		if (outcome.ok && outcome.storeWrites) {
+			options.appendEntry?.(CODEMODE_STORE_ENTRY_TYPE, outcome.storeWrites, toolCallId);
+		}
+		return outcome.toolResult;
+	}
+
+	const manager = options.asyncManager;
+	if (!manager) {
+		throw new Error("Async codemode requires a live session runtime; detached execution is unavailable here.");
+	}
+
+	const timeoutMs = parsedAsync.timeoutMs ?? asyncConfig.maxTimeoutMs;
+	const admission = manager.startJob({
+		toolCallId,
+		label: parsedAsync.label,
+		timeoutMs,
+		maxConcurrent: asyncConfig.maxConcurrent,
+	});
+	if (!admission.ok) {
+		return {
+			content: [{ type: "text", text: admission.error }],
+			details: { calls: [] },
+			isError: true,
+		};
+	}
+
+	const { job } = admission;
+	const immediate = parsedAsync.detach.kind === "immediate";
+	const latch = new DetachLatch(immediate ? "detached" : "pending");
+	if (immediate) manager.publishFooterActivity();
+
+	let resolveInline: ((outcome: SandboxExecutionOutcome) => void) | undefined;
+	const inlinePromise = new Promise<SandboxExecutionOutcome>((resolve) => {
+		resolveInline = resolve;
+	});
+
+	void (async () => {
+		let outcome: SandboxExecutionOutcome;
+		try {
+			outcome = await runCodemodeInSandbox({
+				toolCallId,
+				source: parsedAsync.hostSource,
+				signal: job.controller.signal,
+				onUpdate: undefined,
+				ctx,
+				toolOptions: options,
+				detached: true,
+				startedAt,
+			});
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			outcome = {
+				toolResult: {
+					content: [{ type: "text", text: `Script failed\nScript error:\n${message}` }],
+					details: { calls: [] },
+					isError: true,
+				},
+				ok: false,
+				state: job.controller.signal.aborted ? "cancelled" : "failed",
+				outputText: `Script failed\nScript error:\n${message}`,
+			};
+		}
+
+		if (latch.tryCompleteInline()) {
+			manager.releaseInline(job.id);
+			resolveInline?.(outcome);
+			return;
+		}
+
+		const cancelledByShutdown = job.epoch !== manager.sessionEpoch;
+		let storeWarning: string | undefined;
+		if (outcome.ok && outcome.storeWrites && !job.controller.signal.aborted && !cancelledByShutdown) {
+			try {
+				options.appendEntry?.(CODEMODE_STORE_ENTRY_TYPE, outcome.storeWrites);
+			} catch (err) {
+				storeWarning = `could not persist codemode store: ${err instanceof Error ? err.message : String(err)}`;
+			}
+		}
+
+		await manager.finishDetached({
+			job,
+			state: job.controller.signal.aborted ? "cancelled" : outcome.state,
+			outputText: job.controller.signal.aborted
+				? `Async codemode job cancelled${job.cancelReason ? `: ${job.cancelReason}` : "."}`
+				: outcome.outputText,
+			...(outcome.ok ? {} : { error: job.cancelReason ?? outcome.state }),
+			...(storeWarning ? { storeWarning } : {}),
+			suppressDelivery: cancelledByShutdown,
+		});
+	})();
+
+	if (parsedAsync.detach.kind === "after") {
+		const waitMs = parsedAsync.detach.ms;
+		const raced = await new Promise<"inline" | "detach" | "abort">((resolve) => {
+			let done = false;
+			const finish = (tag: "inline" | "detach" | "abort") => {
+				if (done) return;
+				done = true;
+				clearTimeout(timer);
+				signal?.removeEventListener("abort", onAbort);
+				resolve(tag);
+			};
+			const onAbort = () => finish("abort");
+			const timer = setTimeout(() => finish("detach"), waitMs);
+			if (signal?.aborted) {
+				finish("abort");
+				return;
+			}
+			signal?.addEventListener("abort", onAbort, { once: true });
+			void inlinePromise.then(() => finish("inline"));
+		});
+
+		if (raced === "abort") {
+			if (latch.tryCompleteInline()) {
+				job.controller.abort(signal?.reason ?? new Error("Execution aborted"));
+				const outcome = await inlinePromise;
+				return outcome.toolResult;
+			}
+		} else if (raced === "inline") {
+			const outcome = await inlinePromise;
+			if (outcome.ok && outcome.storeWrites) {
+				options.appendEntry?.(CODEMODE_STORE_ENTRY_TYPE, outcome.storeWrites, toolCallId);
+			}
+			return outcome.toolResult;
+		} else if (!latch.tryDetach()) {
+			const outcome = await inlinePromise;
+			if (outcome.ok && outcome.storeWrites) {
+				options.appendEntry?.(CODEMODE_STORE_ENTRY_TYPE, outcome.storeWrites, toolCallId);
+			}
+			return outcome.toolResult;
+		} else {
+			manager.publishFooterActivity();
+		}
+	}
+
+	const acceptedText = formatCodemodeAsyncAccepted({
+		jobId: job.id,
+		toolCallId,
+		label: parsedAsync.label,
+		timeoutMs,
+	});
+	return {
+		content: [{ type: "text", text: acceptedText }],
+		details: { calls: [], asyncJobId: job.id, asyncStatus: "running" },
 	};
 }
 

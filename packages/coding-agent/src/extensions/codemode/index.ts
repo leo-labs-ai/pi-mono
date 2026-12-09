@@ -9,6 +9,13 @@
 import type { ExtensionAPI, ExtensionFactory } from "../../core/extensions/types.ts";
 import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.ts";
 import type { CodemodeMode } from "../../core/settings-manager.ts";
+import {
+	CODEMODE_ASYNC_CONTROL_CHANNEL,
+	CODEMODE_RPC_LIST_CHANNEL,
+	CODEMODE_RPC_STOP_CHANNEL,
+	CodemodeAsyncJobManager,
+	resolveCodemodeAsyncConfig,
+} from "./async-jobs.ts";
 import { type CodemodeStoreEntryData, createCodemodeToolDefinition } from "./tool.ts";
 
 export interface CodemodeExtensionOptions {
@@ -43,6 +50,72 @@ export function createCodemodeExtension(options: CodemodeExtensionOptions = {}):
 			pendingStoreWrites.clear();
 		};
 
+		const asyncManager = new CodemodeAsyncJobManager({
+			deliverCompletion: async (message) => {
+				pi.sendMessage(message, { triggerTurn: true, deliverAs: "followUp" });
+			},
+			events: pi.events,
+		});
+
+		const resolveAsyncConfig = () =>
+			resolveCodemodeAsyncConfig(pi.getSettings().codemode, asyncManager.runtimeEnabledOverride);
+
+		const unsubscribers: (() => void)[] = [];
+		if (typeof pi.events?.on === "function" && typeof pi.events?.emit === "function") {
+			unsubscribers.push(
+				pi.events.on(CODEMODE_RPC_STOP_CHANNEL, (payload) => {
+					const req = (payload ?? {}) as { requestId?: unknown; id?: unknown };
+					const requestId = typeof req.requestId === "string" ? req.requestId : undefined;
+					const id = typeof req.id === "string" ? req.id.trim() : "";
+					const reply = (body: Record<string, unknown>) => {
+						if (requestId) pi.events.emit(`${CODEMODE_RPC_STOP_CHANNEL}:reply:${requestId}`, body);
+					};
+					if (!id) {
+						reply({ success: false, error: "Missing async codemode job id" });
+						return;
+					}
+					if (id === "all") {
+						void asyncManager.cancelAll("Cancelled by operator").then((count) => {
+							reply({ success: true, data: { cancelled: count } });
+						});
+						return;
+					}
+					const cancelled = asyncManager.cancelJob(id, "Stopped by request");
+					if (!cancelled) {
+						reply({ success: false, error: `Unknown or already settled async codemode job: ${id}` });
+						return;
+					}
+					reply({ success: true, data: { id } });
+				}),
+				pi.events.on(CODEMODE_RPC_LIST_CHANNEL, (payload) => {
+					const req = (payload ?? {}) as { requestId?: unknown };
+					const requestId = typeof req.requestId === "string" ? req.requestId : undefined;
+					if (!requestId) return;
+					pi.events.emit(`${CODEMODE_RPC_LIST_CHANNEL}:reply:${requestId}`, {
+						success: true,
+						data: {
+							config: resolveAsyncConfig(),
+							...asyncManager.listJobs(),
+						},
+					});
+				}),
+				pi.events.on(CODEMODE_ASYNC_CONTROL_CHANNEL, (payload) => {
+					const req = (payload ?? {}) as { requestId?: unknown; action?: unknown };
+					const requestId = typeof req.requestId === "string" ? req.requestId : undefined;
+					const action = typeof req.action === "string" ? req.action : "status";
+					if (action === "on") asyncManager.setRuntimeEnabledOverride(true);
+					else if (action === "off") asyncManager.setRuntimeEnabledOverride(false);
+					else if (action === "reset") asyncManager.setRuntimeEnabledOverride(undefined);
+					if (requestId) {
+						pi.events.emit(`${CODEMODE_ASYNC_CONTROL_CHANNEL}:reply:${requestId}`, {
+							success: true,
+							data: { config: resolveAsyncConfig() },
+						});
+					}
+				}),
+			);
+		}
+
 		pi.on("turn_start", () => {
 			inTurn = true;
 		});
@@ -61,6 +134,13 @@ export function createCodemodeExtension(options: CodemodeExtensionOptions = {}):
 			flushAllPending();
 			inTurn = false;
 		});
+		pi.on("session_switch", async () => {
+			await asyncManager.cancelAll("Session switched");
+		});
+		pi.on("session_shutdown", async () => {
+			await asyncManager.cancelAll("Session shutdown");
+			for (const off of unsubscribers.splice(0)) off();
+		});
 
 		pi.registerTool({
 			...createCodemodeToolDefinition({
@@ -77,6 +157,8 @@ export function createCodemodeExtension(options: CodemodeExtensionOptions = {}):
 					new Map(pi.getAllTools().map((tool) => [tool.name, tool.promptGuidelines ?? []] as const)),
 				getMode: () => options.mode ?? readMode(pi),
 				getInlineBudget: () => options.inlineBudget ?? readInlineBudget(pi),
+				getAsyncConfig: resolveAsyncConfig,
+				asyncManager,
 			}),
 			defaultActive: false,
 		});

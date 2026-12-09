@@ -57,6 +57,9 @@ export const SETTINGS_DEFAULTS = {
 	codemode: {
 		mode: "on",
 		inlineBudget: 3000,
+		async: false,
+		asyncMaxConcurrent: 2,
+		asyncMaxTimeoutMs: 2 * 60 * 60 * 1000,
 	},
 	cacheWarming: "idle",
 	tuiMode: "fullscreen",
