@@ -15,6 +15,37 @@ import { createMarkdownTransform } from "./markdown-transform.ts";
 const OSC133_ZONE_START = "\x1b]133;A\x07";
 const OSC133_ZONE_END = "\x1b]133;B\x07";
 const OSC133_ZONE_FINAL = "\x1b]133;C\x07";
+const REDACTED_THINKING_PLACEHOLDER = "[Reasoning redacted]";
+
+export type AssistantActivitySegment =
+	| {
+			kind: "thinking";
+			assistant: AssistantMessageComponent;
+			runIndex: number;
+			pending: boolean;
+			redacted: boolean;
+			component: Component;
+	  }
+	| {
+			kind: "content";
+			assistant: AssistantMessageComponent;
+			component: Component;
+	  };
+
+class ZonedContentContainer extends Container {
+	applyOsc133 = false;
+
+	override render(width: number): string[] {
+		const lines = super.render(width);
+		if (!this.applyOsc133 || lines.length === 0) {
+			return lines;
+		}
+		const zoned = [...lines];
+		zoned[0] = OSC133_ZONE_START + zoned[0];
+		zoned[zoned.length - 1] = OSC133_ZONE_END + OSC133_ZONE_FINAL + zoned[zoned.length - 1];
+		return zoned;
+	}
+}
 
 /**
  * A Markdown block of the last update. The next update reuses it at the same position for the same kind of content, so
@@ -42,6 +73,7 @@ export class AssistantMessageComponent extends Container {
 	private timestamp?: string;
 	private thinkingVisibilityOverrides = new Map<number, boolean>();
 	private markdownSlots: MarkdownSlot[] = [];
+	private activitySegments: AssistantActivitySegment[] = [];
 
 	constructor(
 		message?: AssistantMessage,
@@ -103,6 +135,18 @@ export class AssistantMessageComponent extends Container {
 		}
 	}
 
+	getActivitySegments(): readonly AssistantActivitySegment[] {
+		return this.activitySegments;
+	}
+
+	toggleThinkingRun(runIndex: number): void {
+		const hidden = this.thinkingVisibilityOverrides.get(runIndex) ?? this.hideThinkingBlock;
+		this.thinkingVisibilityOverrides.set(runIndex, !hidden);
+		if (this.lastMessage) {
+			this.updateContent(this.lastMessage);
+		}
+	}
+
 	override render(width: number): string[] {
 		const lines = super.render(width);
 		if (this.hasToolCalls || lines.length === 0) {
@@ -120,6 +164,7 @@ export class AssistantMessageComponent extends Container {
 
 		// Clear content container
 		this.contentContainer.clear();
+		this.activitySegments = [];
 		const previousSlots = this.markdownSlots;
 		this.markdownSlots = [];
 		const markdownBlock = (kind: MarkdownSlot["kind"], text: string, create: () => Markdown): Markdown => {
@@ -142,6 +187,24 @@ export class AssistantMessageComponent extends Container {
 			this.contentContainer.addChild(child);
 		};
 
+		let currentContentContainer: ZonedContentContainer | undefined;
+		let lastContentContainer: ZonedContentContainer | undefined;
+		const appendContentSegment = (child: Component, forceSpacer = false) => {
+			if (!currentContentContainer) {
+				currentContentContainer = new ZonedContentContainer();
+				currentContentContainer.addChild(new Spacer(1));
+				this.activitySegments.push({
+					kind: "content",
+					assistant: this,
+					component: currentContentContainer,
+				});
+				lastContentContainer = currentContentContainer;
+			} else if (forceSpacer) {
+				currentContentContainer.addChild(new Spacer(1));
+			}
+			currentContentContainer.addChild(child);
+		};
+
 		// Render content in order
 		let thinkingRunIndex = 0;
 		for (let i = 0; i < message.content.length; i++) {
@@ -150,28 +213,34 @@ export class AssistantMessageComponent extends Container {
 				// Assistant text messages with no background - trim the text
 				// Set paddingY=0 to avoid extra spacing before tool executions
 				const text = content.text.trim();
-				addVisibleChild(
-					markdownBlock(
-						"text",
-						text,
-						() =>
-							new Markdown(text, this.outputPad, 0, this.markdownTheme, undefined, {
-								transform: createMarkdownTransform(
-									"assistant",
-									() => this.isStreaming,
-									this.markdownTransformers,
-									this.messageId,
-									this.timestamp,
-								),
-							}),
-					),
+				const markdown = markdownBlock(
+					"text",
+					text,
+					() =>
+						new Markdown(text, this.outputPad, 0, this.markdownTheme, undefined, {
+							transform: createMarkdownTransform(
+								"assistant",
+								() => this.isStreaming,
+								this.markdownTransformers,
+								this.messageId,
+								this.timestamp,
+							),
+						}),
 				);
+				addVisibleChild(markdown);
+				appendContentSegment(markdown);
 			} else if (content.type === "thinking") {
 				const thinkingBlocks: string[] = [];
+				let redacted = false;
 				for (; i < message.content.length; i++) {
 					const thinkingContent = message.content[i];
 					if (thinkingContent.type !== "thinking") {
 						break;
+					}
+					if (thinkingContent.redacted) {
+						redacted = true;
+						thinkingBlocks.push(REDACTED_THINKING_PLACEHOLDER);
+						continue;
 					}
 					const thinking = thinkingContent.thinking.trim();
 					if (thinking) {
@@ -190,6 +259,15 @@ export class AssistantMessageComponent extends Container {
 				if (hidden && !this.hiddenThinkingLabel.trim()) {
 					continue;
 				}
+				currentContentContainer = undefined;
+				const hasSubsequentBlock = message.content
+					.slice(i + 1)
+					.some(
+						(c) =>
+							c.type === "toolCall" ||
+							(c.type === "text" && c.text.trim()) ||
+							(c.type === "thinking" && (c.redacted || c.thinking.trim())),
+					);
 				const thinking = thinkingBlocks.join("\n\n");
 				const thinkingComponent = hidden
 					? new Text(theme.italic(theme.fg("thinkingText", this.hiddenThinkingLabel)), this.outputPad, 0)
@@ -220,11 +298,18 @@ export class AssistantMessageComponent extends Container {
 				addVisibleChild(
 					new MouseRegion(thinkingComponent, (event) => {
 						if (event.type !== "click" || event.button !== "left") return undefined;
-						this.thinkingVisibilityOverrides.set(runIndex, !hidden);
-						if (this.lastMessage) this.updateContent(this.lastMessage);
+						this.toggleThinkingRun(runIndex);
 						return { handled: true };
 					}),
 				);
+				this.activitySegments.push({
+					kind: "thinking",
+					assistant: this,
+					runIndex,
+					pending: this.isStreaming && !hasSubsequentBlock,
+					redacted,
+					component: thinkingComponent,
+				});
 				// Add spacing only when another visible assistant content block follows.
 				// This avoids a superfluous blank line before separately-rendered tool execution blocks.
 				needsSpacer = true;
@@ -237,23 +322,30 @@ export class AssistantMessageComponent extends Container {
 		const hasToolCalls = message.content.some((c) => c.type === "toolCall");
 		this.hasToolCalls = hasToolCalls;
 		if (message.stopReason === "length") {
+			const errorText = new Text(theme.fg("error", "Response was truncated before completion."), this.outputPad, 0);
 			this.contentContainer.addChild(new Spacer(1));
-			this.contentContainer.addChild(
-				new Text(theme.fg("error", "Response was truncated before completion."), this.outputPad, 0),
-			);
+			this.contentContainer.addChild(errorText);
+			appendContentSegment(errorText, true);
 		} else if (!hasToolCalls) {
 			if (message.stopReason === "aborted") {
 				const abortMessage =
 					message.errorMessage && message.errorMessage !== "Request was aborted"
 						? message.errorMessage
 						: "Operation aborted";
+				const errorText = new Text(theme.fg("error", abortMessage), this.outputPad, 0);
 				this.contentContainer.addChild(new Spacer(1));
-				this.contentContainer.addChild(new Text(theme.fg("error", abortMessage), this.outputPad, 0));
+				this.contentContainer.addChild(errorText);
+				appendContentSegment(errorText, true);
 			} else if (message.stopReason === "error") {
 				const errorMsg = message.errorMessage || "Unknown error";
+				const errorText = new Text(theme.fg("error", `Error: ${errorMsg}`), this.outputPad, 0);
 				this.contentContainer.addChild(new Spacer(1));
-				this.contentContainer.addChild(new Text(theme.fg("error", `Error: ${errorMsg}`), this.outputPad, 0));
+				this.contentContainer.addChild(errorText);
+				appendContentSegment(errorText, true);
 			}
+		}
+		if (!hasToolCalls && lastContentContainer) {
+			lastContentContainer.applyOsc133 = true;
 		}
 	}
 }
