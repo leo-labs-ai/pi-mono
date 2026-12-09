@@ -222,8 +222,8 @@ const CodemodeSettingsSchema = Type.Object({
 	asyncMaxConcurrent: Type.Optional(
 		Type.Number({
 			minimum: 1,
-			maximum: 4,
-			description: "Maximum concurrent detached async codemode jobs per session (1-4).",
+			maximum: 16,
+			description: "Maximum concurrent detached async codemode jobs per session (1-16).",
 			default: SETTINGS_DEFAULTS.codemode.asyncMaxConcurrent,
 		}),
 	),

@@ -17,9 +17,12 @@ import {
 	CODEMODE_ASYNC_RESULT_CUSTOM_TYPE,
 	CODEMODE_RPC_LIST_CHANNEL,
 	CODEMODE_RPC_STOP_CHANNEL,
+	DEFAULT_ASYNC_MAX_CONCURRENT,
+	HARD_ASYNC_MAX_CONCURRENT,
 	parseCodemodeAsyncOptions,
 	resolveCodemodeAsyncConfig,
 } from "../../src/extensions/codemode/async-jobs.ts";
+import { maxCodemodeWorkers } from "../../src/extensions/codemode/execute.ts";
 import { createCodemodeExtension } from "../../src/extensions/codemode/index.ts";
 import { createHarness, getMessageText, getToolResult, type Harness, type HarnessOptions } from "./harness.ts";
 
@@ -317,5 +320,27 @@ describe("AgentSession experimental async codemode", () => {
 		vi.stubEnv(ASYNC_CODEMODE_ENV, "0");
 		const cfg = resolveCodemodeAsyncConfig({ async: true }, true);
 		expect(cfg.enabled).toBe(false);
+	});
+
+	it("defaults maxConcurrent to 4 with hard cap 16 and auto-sizes QuickJS workers while honoring PI_CODEMODE_MAX_WORKERS", async () => {
+		expect(DEFAULT_ASYNC_MAX_CONCURRENT).toBe(4);
+		expect(HARD_ASYNC_MAX_CONCURRENT).toBe(16);
+		expect(resolveCodemodeAsyncConfig(undefined, undefined, "").maxConcurrent).toBe(4);
+		expect(resolveCodemodeAsyncConfig({ asyncMaxConcurrent: 99 }, undefined, "").maxConcurrent).toBe(16);
+		expect(maxCodemodeWorkers()).toBe(2);
+
+		const { events } = await setup();
+		expect(maxCodemodeWorkers()).toBe(2);
+
+		await rpcCall(events, CODEMODE_ASYNC_CONTROL_CHANNEL, { action: "on" });
+		expect(maxCodemodeWorkers()).toBe(6);
+
+		vi.stubEnv("PI_CODEMODE_MAX_WORKERS", "3");
+		expect(maxCodemodeWorkers()).toBe(3);
+		vi.unstubAllEnvs();
+		expect(maxCodemodeWorkers()).toBe(6);
+
+		await rpcCall(events, CODEMODE_ASYNC_CONTROL_CHANNEL, { action: "off" });
+		expect(maxCodemodeWorkers()).toBe(2);
 	});
 });

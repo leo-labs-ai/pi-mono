@@ -10,10 +10,12 @@ import type { ExtensionAPI, ExtensionFactory } from "../../core/extensions/types
 import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.ts";
 import type { CodemodeMode } from "../../core/settings-manager.ts";
 import {
+	ASYNC_WORKER_FOREGROUND_HEADROOM,
 	CODEMODE_ASYNC_CONTROL_CHANNEL,
 	CODEMODE_RPC_LIST_CHANNEL,
 	CODEMODE_RPC_STOP_CHANNEL,
 	CodemodeAsyncJobManager,
+	registerAsyncCodemodeWorkerFloor,
 	resolveCodemodeAsyncConfig,
 } from "./async-jobs.ts";
 import { type CodemodeStoreEntryData, createCodemodeToolDefinition } from "./tool.ts";
@@ -60,7 +62,12 @@ export function createCodemodeExtension(options: CodemodeExtensionOptions = {}):
 		const resolveAsyncConfig = () =>
 			resolveCodemodeAsyncConfig(pi.getSettings().codemode, asyncManager.runtimeEnabledOverride);
 
-		const unsubscribers: (() => void)[] = [];
+		const unsubscribers: (() => void)[] = [
+			registerAsyncCodemodeWorkerFloor(() => {
+				const cfg = resolveAsyncConfig();
+				return cfg.enabled ? cfg.maxConcurrent + ASYNC_WORKER_FOREGROUND_HEADROOM : 0;
+			}),
+		];
 		if (typeof pi.events?.on === "function" && typeof pi.events?.emit === "function") {
 			unsubscribers.push(
 				pi.events.on(CODEMODE_RPC_STOP_CHANNEL, (payload) => {

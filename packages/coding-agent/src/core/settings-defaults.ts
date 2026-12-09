@@ -58,7 +58,7 @@ export const SETTINGS_DEFAULTS = {
 		mode: "on",
 		inlineBudget: 3000,
 		async: false,
-		asyncMaxConcurrent: 2,
+		asyncMaxConcurrent: 4,
 		asyncMaxTimeoutMs: 2 * 60 * 60 * 1000,
 	},
 	cacheWarming: "idle",

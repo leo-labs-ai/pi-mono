@@ -36,6 +36,7 @@ import {
 	type CodemodeAsyncJobState,
 	DetachLatch,
 	formatCodemodeAsyncAccepted,
+	getAsyncCodemodeWorkerFloor,
 	isDetachedToolAllowed,
 	parseCodemodeAsyncOptions,
 	resolveCodemodeAsyncConfig,
@@ -67,10 +68,15 @@ const CODEMODE_MEMORY_LIMIT_BYTES = 256 * 1024 * 1024;
 // Shared across calls and sessions. Allow one replacement while a cancelled worker is still exiting.
 const DEFAULT_MAX_CODEMODE_WORKERS = 2;
 
-/** `PI_CODEMODE_MAX_WORKERS` if it is a positive integer. Read per call so SDK hosts can set it at runtime. */
-function maxCodemodeWorkers(): number {
+/**
+ * Effective QuickJS worker cap: explicit `PI_CODEMODE_MAX_WORKERS` always wins; otherwise
+ * defaults to 2 and auto-sizes up to `maxConcurrent + 2` while any session has async codemode
+ * enabled so detached jobs do not starve foreground scripts.
+ */
+export function maxCodemodeWorkers(): number {
 	const value = Number(process.env.PI_CODEMODE_MAX_WORKERS);
-	return Number.isInteger(value) && value > 0 ? value : DEFAULT_MAX_CODEMODE_WORKERS;
+	if (Number.isInteger(value) && value > 0) return value;
+	return Math.max(DEFAULT_MAX_CODEMODE_WORKERS, getAsyncCodemodeWorkerFloor());
 }
 /**
  * How long a script waits for a free worker before failing. Bounds the wait when every worker is

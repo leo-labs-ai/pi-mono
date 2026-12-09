@@ -25,9 +25,40 @@ export const CODEMODE_RPC_LIST_CHANNEL = "codemode:rpc:list";
 export const CODEMODE_ASYNC_CONTROL_CHANNEL = "codemode:async:control";
 
 export const DEFAULT_ASYNC_MAX_CONCURRENT = SETTINGS_DEFAULTS.codemode.asyncMaxConcurrent;
-export const HARD_ASYNC_MAX_CONCURRENT = 4;
+export const HARD_ASYNC_MAX_CONCURRENT = 16;
 export const DEFAULT_ASYNC_MAX_TIMEOUT_MS = SETTINGS_DEFAULTS.codemode.asyncMaxTimeoutMs;
 export const HARD_ASYNC_MAX_TIMEOUT_MS = 2 * 60 * 60 * 1000;
+/** Reserved foreground QuickJS worker headroom so detached jobs do not starve foreground scripts. */
+export const ASYNC_WORKER_FOREGROUND_HEADROOM = 2;
+
+const asyncWorkerFloorProviders = new Set<() => number>();
+
+/**
+ * Register a live session's desired QuickJS worker floor while async codemode is enabled.
+ * Returns an unsubscribe callback invoked on session shutdown.
+ */
+export function registerAsyncCodemodeWorkerFloor(provider: () => number): () => void {
+	asyncWorkerFloorProviders.add(provider);
+	return () => {
+		asyncWorkerFloorProviders.delete(provider);
+	};
+}
+
+/**
+ * Compute the highest auto-sized QuickJS worker floor across active sessions with async
+ * codemode enabled (0 when no session has async codemode enabled).
+ */
+export function getAsyncCodemodeWorkerFloor(): number {
+	const ceiling = HARD_ASYNC_MAX_CONCURRENT + ASYNC_WORKER_FOREGROUND_HEADROOM;
+	let floor = 0;
+	for (const provider of asyncWorkerFloorProviders) {
+		const wanted = provider();
+		if (Number.isInteger(wanted) && wanted > floor) {
+			floor = Math.min(wanted, ceiling);
+		}
+	}
+	return floor;
+}
 
 const MAX_LABEL_CHARS = 120;
 const MAX_HISTORY_RECORDS = 32;
