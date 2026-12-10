@@ -185,6 +185,41 @@ describe("NestedToolCallRunner", () => {
 
 		expect(maxActive).toEqual({ sequential: 1, parallel: 3 });
 	});
+
+	it("skips an aborted detached call queued behind foreground work (#725)", async () => {
+		const started = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const calls: string[] = [];
+		const tool: AgentTool = {
+			name: "sequential",
+			label: "Sequential",
+			description: "Sequential",
+			parameters: Type.Object({}),
+			executionMode: "sequential",
+			async execute(id) {
+				calls.push(id);
+				if (id === "first/1") {
+					started.resolve();
+					await release.promise;
+				}
+				return { content: [], details: {} };
+			},
+		};
+		const { runner } = createRunner([tool]);
+		const first = runner.execute("first", tool.name, {});
+		await started.promise;
+		const abort = new AbortController();
+		const cancelled = runner.execute("cancelled", tool.name, {}, { detached: true, signal: abort.signal });
+		const next = runner.execute("next", tool.name, {}, { detached: true });
+		abort.abort();
+		expect(calls).toEqual(["first/1"]);
+		release.resolve();
+
+		await first;
+		await expect(cancelled).resolves.toMatchObject({ isError: true });
+		await expect(next).resolves.toMatchObject({ isError: false });
+		expect(calls).toEqual(["first/1", "next/bg-2"]);
+	});
 });
 
 describe("NestedCallRecorder", () => {

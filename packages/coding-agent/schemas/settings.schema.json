@@ -697,6 +697,30 @@
           "minimum": 0,
           "description": "Estimated tokens available for inline codemode tool declarations.",
           "default": 3000
+        },
+        "async": {
+          "type": "boolean",
+          "description": "Experimental opt-in for detached async codemode execution. Default false; PI_EXPERIMENTAL_ASYNC_CODEMODE=0 always disables.",
+          "default": false
+        },
+        "asyncDetachAfterMs": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Optional default threshold in milliseconds after which running codemode scripts detach into background jobs when async codemode is enabled."
+        },
+        "asyncMaxConcurrent": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 16,
+          "description": "Maximum concurrent detached async codemode jobs per session (1-16).",
+          "default": 4
+        },
+        "asyncMaxTimeoutMs": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 7200000,
+          "description": "Maximum wall-time ceiling in milliseconds for detached async codemode jobs (up to 2 hours).",
+          "default": 7200000
         }
       }
     },

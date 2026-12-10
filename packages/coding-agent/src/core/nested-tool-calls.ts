@@ -193,23 +193,22 @@ export class NestedToolCallRunner {
 				name,
 				arguments: (args ?? {}) as AgentToolCall["arguments"],
 			};
-			const exclusive =
-				this.host.isSequential() ||
-				this.host.getTools().find((tool) => tool.name === name)?.executionMode === "sequential";
-			let release: (() => void) | undefined;
-			if (exclusive) {
-				const previous = this.queueTail;
-				this.queueTail = new Promise((resolve) => {
-					release = resolve;
-				});
-				await previous;
-			}
+			const lock = this.reserveExclusive(name);
+			if (lock) await lock.ready;
 			try {
+				// Do not enter tool hooks if the detached job was cancelled while queued.
+				if (options.signal?.aborted) {
+					return {
+						toolCall,
+						result: { content: [{ type: "text", text: "Operation aborted" }], details: {} },
+						isError: true,
+					};
+				}
 				return await this.host.runToolCall(toolCall, callerId, options.signal, async (partialResult) => {
 					options.onUpdate?.(partialResult);
 				});
 			} finally {
-				release?.();
+				lock?.release();
 			}
 		}
 		let scope = this.scopes.get(callerId);
@@ -232,22 +231,12 @@ export class NestedToolCallRunner {
 			parentToolCallId: callerId,
 		});
 
-		const exclusive =
-			!scope.holdsQueue &&
-			(this.host.isSequential() ||
-				this.host.getTools().find((tool) => tool.name === name)?.executionMode === "sequential");
-		let release: (() => void) | undefined;
-		if (exclusive) {
-			const previous = this.queueTail;
-			this.queueTail = new Promise((resolve) => {
-				release = resolve;
-			});
-			await previous;
-		}
+		const lock = scope.holdsQueue ? undefined : this.reserveExclusive(name);
+		if (lock) await lock.ready;
 		this.scopes.set(toolCall.id, {
 			recorder: scope.recorder,
 			nextId: 1,
-			holdsQueue: scope.holdsQueue || exclusive,
+			holdsQueue: scope.holdsQueue || lock !== undefined,
 		});
 		let outcome: AgentToolCallOutcome;
 		try {
@@ -264,7 +253,7 @@ export class NestedToolCallRunner {
 			});
 		} finally {
 			this.scopes.delete(toolCall.id);
-			release?.();
+			lock?.release();
 		}
 
 		scope.recorder.finish(record, outcome.isError, textOf(outcome.result));
@@ -292,5 +281,18 @@ export class NestedToolCallRunner {
 
 	clear(): void {
 		this.scopes.clear();
+	}
+
+	private reserveExclusive(name: string): { ready: Promise<void>; release: () => void } | undefined {
+		if (
+			!this.host.isSequential() &&
+			this.host.getTools().find((tool) => tool.name === name)?.executionMode !== "sequential"
+		) {
+			return undefined;
+		}
+		const ready = this.queueTail;
+		const { promise, resolve: release } = Promise.withResolvers<void>();
+		this.queueTail = promise;
+		return { ready, release };
 	}
 }
