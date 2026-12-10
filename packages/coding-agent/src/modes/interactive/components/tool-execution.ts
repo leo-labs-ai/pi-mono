@@ -243,6 +243,10 @@ export class ToolExecutionComponent extends Container {
 		this.updateDisplay();
 	}
 
+	getToolCallId(): string {
+		return this.toolCallId;
+	}
+
 	getActivity():
 		| { name: string; nested: string[]; pending: boolean; failed: boolean; durationMs?: number }
 		| undefined {

@@ -18,6 +18,7 @@ const OSC133_ZONE_FINAL = "\x1b]133;C\x07";
 const REDACTED_THINKING_PLACEHOLDER = "[Reasoning redacted]";
 
 export type AssistantActivitySegment =
+	| { kind: "toolCall"; id: string }
 	| {
 			kind: "thinking";
 			assistant: AssistantMessageComponent;
@@ -229,6 +230,9 @@ export class AssistantMessageComponent extends Container {
 				);
 				addVisibleChild(markdown);
 				appendContentSegment(markdown);
+			} else if (content.type === "toolCall") {
+				currentContentContainer = undefined;
+				this.activitySegments.push({ kind: "toolCall", id: content.id });
 			} else if (content.type === "thinking") {
 				const thinkingBlocks: string[] = [];
 				let redacted = false;

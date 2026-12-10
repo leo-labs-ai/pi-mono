@@ -577,6 +577,40 @@ describe("ToolActivityContainer thinking and tool grouping", () => {
 		expect(expandedFirstThought).not.toContain("Step 2: run Code Mode");
 	});
 
+	test("keeps calls on either side of prose within a single provider message", () => {
+		let expanded = false;
+		const container = new ToolActivityContainer(
+			() => expanded,
+			() => {},
+		);
+		container.addChild(
+			new AssistantMessageComponent(
+				createAssistantMessage(
+					[
+						{ type: "thinking", thinking: "First thought" },
+						{ type: "toolCall", id: "a", name: "read", arguments: { path: "alpha.txt" } },
+						{ type: "text", text: "Interleaved prose" },
+						{ type: "thinking", thinking: "Second thought" },
+						{ type: "toolCall", id: "b", name: "read", arguments: { path: "beta.txt" } },
+					],
+					{ stopReason: "length" },
+				),
+			),
+		);
+		container.addChild(createRead("a", "alpha.txt", "ALPHA"));
+		container.addChild(createRead("b", "beta.txt", "BETA"));
+
+		expect(text(container)).toMatch(
+			/Ran 1 tool[^\n]*1 thought[^]*Interleaved prose[^]*Ran 1 tool[^\n]*1 thought[^]*Response was truncated/,
+		);
+		clickRow(container, "Ran 1 tool");
+		expect(text(container)).toMatch(/First thought[^]*alpha\.txt[^]*Interleaved prose[^]*▸ Ran 1 tool/);
+		expanded = true;
+		expect(text(container)).toMatch(
+			/First thought[^]*alpha\.txt[^]*Interleaved prose[^]*Second thought[^]*beta\.txt[^]*Response was truncated/,
+		);
+	});
+
 	test("uses explicit visible assistant prose and user turns as boundaries in exact chronological order", () => {
 		const container = new ToolActivityContainer(
 			() => false,

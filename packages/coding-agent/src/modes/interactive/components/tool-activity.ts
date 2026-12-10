@@ -283,12 +283,11 @@ export class ToolActivityContainer extends Container {
 				if (Number.isFinite(delay)) this.frame = setTimeout(this.requestRender, delay).unref();
 			});
 		};
-		if (this.isExpanded()) {
+		const expanded = this.isExpanded();
+		if (expanded) {
 			pendingDetails = this.children.some(
 				(child) => child instanceof ToolExecutionComponent && child.getActivity()?.pending,
 			);
-			schedule();
-			return super.render(width);
 		}
 
 		const transcript = this.children;
@@ -298,7 +297,7 @@ export class ToolActivityContainer extends Container {
 
 		const flushRun = () => {
 			if (run.length === 0) return;
-			if (shouldGroup(run)) {
+			if (!expanded && shouldGroup(run)) {
 				for (const entry of run) {
 					if (entry.kind === "thinking") splitAssistants.add(entry.assistant);
 				}
@@ -311,22 +310,42 @@ export class ToolActivityContainer extends Container {
 			run = [];
 		};
 
-		for (const child of transcript) {
+		const appendTool = (tool: ToolExecutionComponent) => {
+			const activity = expanded ? undefined : tool.getActivity();
+			if (activity) {
+				run.push({ kind: "tool", tool, activity });
+			} else {
+				flushRun();
+				projected.push({ kind: "other", component: tool });
+			}
+		};
+		const placedTools = new Set<ToolExecutionComponent>();
+		for (const [index, child] of transcript.entries()) {
 			if (child instanceof ToolExecutionComponent) {
-				const activity = child.getActivity();
-				if (activity) {
-					run.push({ kind: "tool", tool: child, activity });
-				} else {
-					flushRun();
-					projected.push({ kind: "other", component: child });
-				}
+				if (!placedTools.has(child)) appendTool(child);
 			} else if (child instanceof AssistantMessageComponent) {
 				const segments = child.getActivitySegments();
-				if (segments.length === 0) {
-					// Empty streaming assistant or hidden thinking with an empty label: skip without breaking the active run.
-					continue;
+				// The UI appends call components after the assistant. Move those calls to their content
+				// slots in the projection only, without matching a reused ID from a later message.
+				const followingTools = new Map<string, ToolExecutionComponent>();
+				for (let i = index + 1; i < transcript.length; i++) {
+					const tool = transcript[i];
+					if (!(tool instanceof ToolExecutionComponent)) break;
+					followingTools.set(tool.getToolCallId(), tool);
 				}
+				let placedTool = false;
 				for (const segment of segments) {
+					if (segment.kind === "toolCall") {
+						const tool = followingTools.get(segment.id);
+						if (tool) {
+							followingTools.delete(segment.id);
+							placedTools.add(tool);
+							appendTool(tool);
+							placedTool = true;
+						}
+						continue;
+					}
+					if (placedTool) splitAssistants.add(child);
 					if (segment.kind === "thinking") {
 						run.push(segment);
 					} else {
@@ -494,9 +513,10 @@ export class ToolActivityContainer extends Container {
 		}
 
 		schedule();
-		this.groups = groups;
-		if (this.focus && !groups.some((candidate) => sameHead(candidate.head, this.focus!.head))) {
-			this.focus = undefined;
+		if (!expanded) {
+			this.groups = groups;
+			const focus = this.focus;
+			if (focus && !groups.some((candidate) => sameHead(candidate.head, focus.head))) this.focus = undefined;
 		}
 		this.children = visible;
 		try {
