@@ -601,13 +601,13 @@ describe("ToolActivityContainer thinking and tool grouping", () => {
 		container.addChild(createRead("b", "beta.txt", "BETA"));
 
 		expect(text(container)).toMatch(
-			/Ran 1 tool[^\n]*1 thought[^]*Interleaved prose[^]*Ran 1 tool[^\n]*1 thought[^]*Response was truncated/,
+			/Ran 1 tool[^\n]*1 thought.*Interleaved prose.*Ran 1 tool[^\n]*1 thought.*Response was truncated/s,
 		);
 		clickRow(container, "Ran 1 tool");
-		expect(text(container)).toMatch(/First thought[^]*alpha\.txt[^]*Interleaved prose[^]*▸ Ran 1 tool/);
+		expect(text(container)).toMatch(/First thought.*alpha\.txt.*Interleaved prose.*▸ Ran 1 tool/s);
 		expanded = true;
 		expect(text(container)).toMatch(
-			/First thought[^]*alpha\.txt[^]*Interleaved prose[^]*Second thought[^]*beta\.txt[^]*Response was truncated/,
+			/First thought.*alpha\.txt.*Interleaved prose.*Second thought.*beta\.txt.*Response was truncated/s,
 		);
 	});
 
