@@ -234,6 +234,36 @@ describe("AgentSession experimental async codemode", () => {
 		expect(originResults).toHaveLength(1);
 	});
 
+	it("explains interactive tool restrictions even when a timed job returns inline", async () => {
+		const interactiveCall = vi.fn();
+		const { harness } = await setup({
+			settings: { codemode: { async: true } },
+			extraExtensions: [
+				(pi) => {
+					pi.on("tool_call", (event) => {
+						if (event.toolName === "ask_user_question") interactiveCall();
+					});
+				},
+			],
+		});
+		harness.setResponses([
+			fauxAssistantMessage([
+				fauxToolCall("codemode", {
+					code:
+						'// @options: {"detach_after_ms": 10000}\n' +
+						'return await tools.ask_user_question({ question: "hi" });',
+				}),
+			]),
+			fauxAssistantMessage("noted"),
+		]);
+		await harness.session.prompt("try an interactive tool before the detach deadline");
+		const result = getToolResult(harness, "codemode");
+		expect(result.isError).toBe(true);
+		expect(getMessageText(result)).toContain("even before a detach_after_ms deadline");
+		expect(getMessageText(result)).toContain('Use @options {"async": false}');
+		expect(interactiveCall).not.toHaveBeenCalled();
+	});
+
 	it("settles a foreground abort before the detach timer without accepting a job", async () => {
 		const nestedStarted = Promise.withResolvers<void>();
 		const { harness, events } = await setup({

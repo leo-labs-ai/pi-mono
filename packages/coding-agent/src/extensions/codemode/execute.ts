@@ -556,7 +556,9 @@ async function runCodemodeInSandbox(options: {
 		description: samples.get(tool.name),
 		execute: async (args, { signal: callSignal }) => {
 			if (detached && !isDetachedToolAllowed(tool.name)) {
-				throw new Error(`Tool "${tool.name}" is not permitted in a detached async codemode job`);
+				throw new Error(
+					`Tool "${tool.name}" is not permitted in a detached async codemode job, even before a detach_after_ms deadline. Use @options {"async": false} for interactive tools.`,
+				);
 			}
 			const record: CodemodeNestedCall = {
 				id: `${toolCallId}/?`,
@@ -767,6 +769,8 @@ export async function executeCodemode(
 		resolveInline = resolve;
 	});
 
+	// Timed detachment changes when the caller gets a result, not the sandbox capabilities.
+	// Never start an interactive tool or foreground event stream that would outlive its turn.
 	void (async () => {
 		let outcome: SandboxExecutionOutcome;
 		try {
