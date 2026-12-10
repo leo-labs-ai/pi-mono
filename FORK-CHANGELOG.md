@@ -6,6 +6,10 @@ Release numbers track the fork's GitHub Packages releases, versioned in lockstep
 
 ## [Unreleased]
 
+### Google AI Ultra plan (`google-ai-ultra` / `google-interactions`)
+
+- **Backports upstream Pi `v1.9.0` Google AI Ultra plan support (`e456b5e5d`, upstream #12614) plus `SseDecoder` (`da7e26cc8`, upstream #12451).** Adds the `google-interactions` streaming API, `google-ai-ultra` OAuth provider (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-3.5-flash-lite`), offline `packages/ai/model-catalog.snapshot.json` entries for `google-ai-ultra`, and `PI_GOOGLE_AI_ULTRA_CLIENT` wiring in `packages/coding-agent`. Tests: `google-ai-ultra-oauth.test.ts`, `google-interactions.test.ts`, `google-interactions-errors.test.ts`, `google-interactions-replay.test.ts`, `sse.test.ts`, `auth-login.test.ts`.
+
 ### Shell environment policy & parallel Code Mode store ordering
 
 - **Additive `shellEnvironmentPolicy` subprocess env scrubber.** Added `ShellEnvironmentPolicy` and `filterShellEnv()` in `packages/coding-agent/src/utils/shell.ts` (wired through `SettingsManager`, `SettingsSchema`, `BashToolOptions`, `PowerShellToolOptions`, and `AgentSession`) supporting `inherit: "all" | "core" | "none"`, `ignoreDefaultExcludes: false` (scrubbing `*KEY*`, `*SECRET*`, `*TOKEN*`), `exclude`, `includeOnly`, and `set` overrides. Omitted policy stays 100% passthrough. Tests: `shell-env-policy.test.ts`.
