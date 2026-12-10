@@ -291,11 +291,11 @@ impl Overlapped {
         })
     }
 
-    /// Run one operation `start` begins with the `OVERLAPPED` it is given; the bytes it transferred, or `None` once
-    /// `stop` was set while it waited, after cancelling it.
+    /// Run one overlapped operation; cancel a pending operation on stop or after an idle wait.
     fn run(
         &self,
         stop: &AtomicBool,
+        stop_when_idle: Option<&AtomicBool>,
         start: impl FnOnce(*mut OVERLAPPED) -> BOOL,
     ) -> io::Result<Option<u32>> {
         // SAFETY: a zeroed OVERLAPPED is valid; only its event is set.
@@ -308,20 +308,29 @@ impl Overlapped {
             }
         }
         loop {
+            let finish_on_timeout = stop_when_idle.is_some_and(|idle| idle.load(Ordering::SeqCst));
             // SAFETY: the event outlives the wait.
             let waited = unsafe { WaitForSingleObject(overlapped.hEvent, STOP_POLL_MS) };
             if waited == WAIT_OBJECT_0 {
                 return self.result(&overlapped, FALSE).map(Some);
             }
-            if waited == WAIT_TIMEOUT && !stop.load(Ordering::SeqCst) {
+            let stopped = stop.load(Ordering::SeqCst);
+            if waited == WAIT_TIMEOUT && !stopped && !finish_on_timeout {
                 continue;
             }
             let failure = (waited != WAIT_TIMEOUT).then(io::Error::last_os_error);
             // SAFETY: cancels only this operation, then waits for it to finish before `overlapped` and the caller's
             // buffer go away.
             unsafe { CancelIoEx(self.handle, &overlapped) };
-            let _ = self.result(&overlapped, TRUE);
-            return failure.map_or(Ok(None), Err);
+            let result = self.result(&overlapped, TRUE);
+            return if let Some(failure) = failure {
+                Err(failure)
+            } else if !stopped && finish_on_timeout {
+                // A read can finish between the idle timeout and cancellation. Keep those bytes.
+                Ok(result.ok())
+            } else {
+                Ok(None)
+            };
         }
     }
 
@@ -336,15 +345,20 @@ impl Overlapped {
     }
 }
 
-/// Read `pipe` until it ends, `on_data` returns false, or `stop` is set (looked at every 100 ms, also while no output
-/// arrives); the pipe closes when this returns.
-pub fn read_pipe(pipe: impl Pipe, stop: &AtomicBool, mut on_data: impl FnMut(&[u8]) -> bool) {
+/// Read `pipe` until EOF, `on_data` returns false, or `stop` is set. Once `stop_when_idle` is set, a read
+/// that stays pending for a full wait interval ends the stream unless it completed before cancellation.
+pub fn read_pipe(
+    pipe: impl Pipe,
+    stop: &AtomicBool,
+    stop_when_idle: Option<&AtomicBool>,
+    mut on_data: impl FnMut(&[u8]) -> bool,
+) {
     let Ok(io) = Overlapped::new(&pipe) else {
         return;
     };
     let mut buffer = vec![0u8; 64 * 1024];
     while !stop.load(Ordering::SeqCst) {
-        let read = io.run(stop, |overlapped| {
+        let read = io.run(stop, stop_when_idle, |overlapped| {
             // SAFETY: the buffer outlives the operation, which `run` completes or cancels before returning.
             unsafe {
                 ReadFile(
@@ -379,7 +393,7 @@ pub fn write_pipe(pipe: &mut impl WritePipe, mut bytes: &[u8], stop: &AtomicBool
             return false;
         }
         let length = bytes.len().min(u32::MAX as usize) as u32;
-        let written = io.run(stop, |overlapped| {
+        let written = io.run(stop, None, |overlapped| {
             // SAFETY: `bytes` outlives the operation, which `run` completes or cancels before returning.
             unsafe {
                 WriteFile(

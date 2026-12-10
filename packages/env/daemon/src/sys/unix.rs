@@ -153,9 +153,14 @@ pub fn remove_file(path: &str) -> io::Result<()> {
 pub trait Pipe: io::Read + std::os::fd::AsRawFd {}
 impl<T: io::Read + std::os::fd::AsRawFd> Pipe for T {}
 
-/// Read `pipe` until it ends, `on_data` returns false, or `stop` is set (looked at every 100 ms, also while no output
-/// arrives); the pipe closes when this returns.
-pub fn read_pipe(mut pipe: impl Pipe, stop: &AtomicBool, mut on_data: impl FnMut(&[u8]) -> bool) {
+/// Read `pipe` until EOF, `on_data` returns false, or `stop` is set. Once `stop_when_idle` is set, a poll
+/// without readable data ends the stream; time spent relaying data or waiting for room does not count.
+pub fn read_pipe(
+    mut pipe: impl Pipe,
+    stop: &AtomicBool,
+    stop_when_idle: Option<&AtomicBool>,
+    mut on_data: impl FnMut(&[u8]) -> bool,
+) {
     let fd = pipe.as_raw_fd();
     // SAFETY: fcntl on a descriptor this thread owns.
     unsafe {
@@ -169,11 +174,16 @@ pub fn read_pipe(mut pipe: impl Pipe, stop: &AtomicBool, mut on_data: impl FnMut
             events: libc::POLLIN,
             revents: 0,
         };
+        let finish_on_timeout = stop_when_idle.is_some_and(|idle| idle.load(Ordering::SeqCst));
         // SAFETY: one valid pollfd.
         let ready = unsafe { libc::poll(&mut poll, 1, 100) };
-        if ready == 0
-            || (ready < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted)
-        {
+        if ready == 0 {
+            if finish_on_timeout {
+                return;
+            }
+            continue;
+        }
+        if ready < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
             continue;
         }
         if ready < 0 {
