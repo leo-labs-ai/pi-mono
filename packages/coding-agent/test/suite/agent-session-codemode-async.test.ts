@@ -44,7 +44,10 @@ function extractJobId(text: string): string {
 }
 
 function rpcCall<T>(
-	events: { on(channel: string, handler: (data: unknown) => void): () => void; emit(channel: string, data: unknown): void },
+	events: {
+		on(channel: string, handler: (data: unknown) => void): () => void;
+		emit(channel: string, data: unknown): void;
+	},
 	channel: string,
 	payload: Record<string, unknown>,
 ): Promise<T> {
@@ -78,11 +81,13 @@ describe("AgentSession experimental async codemode", () => {
 		}
 	});
 
-	async function setup(options: {
-		settings?: HarnessOptions["settings"];
-		extraExtensions?: HarnessOptions["extensionFactories"];
-		delayToolGate?: () => Promise<string>;
-	} = {}) {
+	async function setup(
+		options: {
+			settings?: HarnessOptions["settings"];
+			extraExtensions?: HarnessOptions["extensionFactories"];
+			delayToolGate?: () => Promise<string>;
+		} = {},
+	) {
 		const slowTool: AgentTool = {
 			name: "slow_work",
 			label: "SlowWork",
@@ -122,6 +127,7 @@ describe("AgentSession experimental async codemode", () => {
 			extensionFactories: [createCodemodeExtension(), registerTestTools, ...(options.extraExtensions ?? [])],
 		});
 		harnesses.push(harness);
+		await harness.session.bindExtensions({});
 		return { harness, events: eventsBus! };
 	}
 
@@ -228,6 +234,40 @@ describe("AgentSession experimental async codemode", () => {
 		expect(originResults).toHaveLength(1);
 	});
 
+	it("settles a foreground abort before the detach timer without accepting a job", async () => {
+		const nestedStarted = Promise.withResolvers<void>();
+		const { harness, events } = await setup({
+			settings: { codemode: { async: true } },
+			delayToolGate: () => {
+				nestedStarted.resolve();
+				return new Promise<string>(() => {});
+			},
+		});
+		harness.setResponses([
+			fauxAssistantMessage([
+				fauxToolCall("codemode", {
+					code: '// @options: {"detach_after_ms": 10000}\nreturn await tools.slow_work({ tag: "wait" });',
+				}),
+			]),
+		]);
+		const prompt = harness.session.prompt("start and abort before detaching");
+		await nestedStarted.promise;
+		await harness.session.abort();
+		await prompt;
+		const listed = await rpcCall<{ success: boolean; data: { active: unknown[] } }>(
+			events,
+			CODEMODE_RPC_LIST_CHANNEL,
+			{},
+		);
+		expect(listed.success).toBe(true);
+		expect(listed.data.active).toHaveLength(0);
+		expect(
+			harness.session.messages.some(
+				(msg) => msg.role === "custom" && msg.customType === CODEMODE_ASYNC_RESULT_CUSTOM_TYPE,
+			),
+		).toBe(false);
+	});
+
 	it("enforces cancellation via RPC stop, concurrency bounds, tool_call permission hooks, and detached capability guard", async () => {
 		const neverResolves = new Promise<string>(() => {});
 		const blockedHook = (pi: ExtensionAPI) => {
@@ -311,7 +351,11 @@ describe("AgentSession experimental async codemode", () => {
 		expect(text).toContain("blocked by policy hook");
 
 		// Verify list RPC shows zero active jobs after completion.
-		const listed = await rpcCall<{ success: boolean; data: { active: unknown[] } }>(events, CODEMODE_RPC_LIST_CHANNEL, {});
+		const listed = await rpcCall<{ success: boolean; data: { active: unknown[] } }>(
+			events,
+			CODEMODE_RPC_LIST_CHANNEL,
+			{},
+		);
 		expect(listed.success).toBe(true);
 		expect(listed.data.active).toHaveLength(0);
 	});
@@ -329,7 +373,7 @@ describe("AgentSession experimental async codemode", () => {
 		expect(resolveCodemodeAsyncConfig({ asyncMaxConcurrent: 99 }, undefined, "").maxConcurrent).toBe(16);
 		expect(maxCodemodeWorkers()).toBe(2);
 
-		const { events } = await setup();
+		const { harness, events } = await setup();
 		expect(maxCodemodeWorkers()).toBe(2);
 
 		await rpcCall(events, CODEMODE_ASYNC_CONTROL_CHANNEL, { action: "on" });
@@ -341,6 +385,9 @@ describe("AgentSession experimental async codemode", () => {
 		expect(maxCodemodeWorkers()).toBe(6);
 
 		await rpcCall(events, CODEMODE_ASYNC_CONTROL_CHANNEL, { action: "off" });
+		expect(maxCodemodeWorkers()).toBe(2);
+		await rpcCall(events, CODEMODE_ASYNC_CONTROL_CHANNEL, { action: "on" });
+		harness.session.dispose();
 		expect(maxCodemodeWorkers()).toBe(2);
 	});
 });

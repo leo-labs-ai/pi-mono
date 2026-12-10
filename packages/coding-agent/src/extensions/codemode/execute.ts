@@ -843,27 +843,18 @@ export async function executeCodemode(
 			void inlinePromise.then(() => finish("inline"));
 		});
 
-		if (raced === "abort") {
-			if (latch.tryCompleteInline()) {
-				job.controller.abort(signal?.reason ?? new Error("Execution aborted"));
-				const outcome = await inlinePromise;
-				return outcome.toolResult;
-			}
-		} else if (raced === "inline") {
-			const outcome = await inlinePromise;
-			if (outcome.ok && outcome.storeWrites) {
-				options.appendEntry?.(CODEMODE_STORE_ENTRY_TYPE, outcome.storeWrites, toolCallId);
-			}
-			return outcome.toolResult;
-		} else if (!latch.tryDetach()) {
-			const outcome = await inlinePromise;
-			if (outcome.ok && outcome.storeWrites) {
-				options.appendEntry?.(CODEMODE_STORE_ENTRY_TYPE, outcome.storeWrites, toolCallId);
-			}
-			return outcome.toolResult;
-		} else {
-			manager.publishFooterActivity();
+		if (raced === "abort" && latch.state === "pending") {
+			// Only the sandbox completion takes the inline latch and resolves its promise.
+			job.controller.abort(signal?.reason ?? new Error("Execution aborted"));
 		}
+		if (raced !== "detach" || !latch.tryDetach()) {
+			const outcome = await inlinePromise;
+			if (outcome.ok && outcome.storeWrites && !job.controller.signal.aborted) {
+				options.appendEntry?.(CODEMODE_STORE_ENTRY_TYPE, outcome.storeWrites, toolCallId);
+			}
+			return outcome.toolResult;
+		}
+		manager.publishFooterActivity();
 	}
 
 	const acceptedText = formatCodemodeAsyncAccepted({

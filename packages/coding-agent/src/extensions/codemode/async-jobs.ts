@@ -158,9 +158,7 @@ export function parseCodemodeAsyncOptions(source: string, config: CodemodeAsyncC
 			return { detach: { kind: "blocking" }, label: undefined, timeoutMs: undefined, hostSource: source };
 		}
 		const detach: CodemodeDetachPolicy =
-			config.defaultDetachAfterMs === 0
-				? { kind: "immediate" }
-				: { kind: "after", ms: config.defaultDetachAfterMs };
+			config.defaultDetachAfterMs === 0 ? { kind: "immediate" } : { kind: "after", ms: config.defaultDetachAfterMs };
 		return {
 			detach,
 			label: undefined,
@@ -239,7 +237,10 @@ export function parseCodemodeAsyncOptions(source: string, config: CodemodeAsyncC
 		}
 		detach = { kind: "blocking" };
 	} else if (explicitAsync === true) {
-		detach = detachAfterMs !== undefined && detachAfterMs > 0 ? { kind: "after", ms: detachAfterMs } : { kind: "immediate" };
+		detach =
+			detachAfterMs !== undefined && detachAfterMs > 0
+				? { kind: "after", ms: detachAfterMs }
+				: { kind: "immediate" };
 	} else {
 		const effectiveAfter = detachAfterMs ?? config.defaultDetachAfterMs;
 		detach =
@@ -309,7 +310,7 @@ export interface CodemodeAsyncEventBus {
 
 export interface CodemodeAsyncManagerHooks {
 	readonly deliverCompletion: (message: CodemodeAsyncDeliveryMessage) => Promise<void> | void;
-	readonly events?: CodemodeAsyncEventBus;
+	readonly events?: Pick<CodemodeAsyncEventBus, "emit">;
 }
 
 interface InternalJob {
@@ -461,7 +462,7 @@ export class CodemodeAsyncJobManager {
 		return true;
 	}
 
-	/** Cancel all active jobs (e.g. on `session_shutdown` or `session_switch`). */
+	/** Cancel all active jobs when the session runtime shuts down or an operator requests it. */
 	async cancelAll(reason = "Session ended"): Promise<number> {
 		this.epoch += 1;
 		const jobs = [...this.active.values()];

@@ -6,6 +6,7 @@
  * `setActiveTools()`; the MCP extension activates it when MCP tools are only reachable from scripts.
  */
 
+import { registerSessionResourceCleanup } from "@leo-labs-ai/pi-ai";
 import type { ExtensionAPI, ExtensionFactory } from "../../core/extensions/types.ts";
 import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.ts";
 import type { CodemodeMode } from "../../core/settings-manager.ts";
@@ -52,22 +53,40 @@ export function createCodemodeExtension(options: CodemodeExtensionOptions = {}):
 			pendingStoreWrites.clear();
 		};
 
+		let disposed = false;
 		const asyncManager = new CodemodeAsyncJobManager({
 			deliverCompletion: async (message) => {
 				pi.sendMessage(message, { triggerTurn: true, deliverAs: "followUp" });
 			},
-			events: pi.events,
+			events: {
+				emit: (channel, payload) => {
+					if (!disposed) pi.events.emit(channel, payload);
+				},
+			},
 		});
 
 		const resolveAsyncConfig = () =>
 			resolveCodemodeAsyncConfig(pi.getSettings().codemode, asyncManager.runtimeEnabledOverride);
 
-		const unsubscribers: (() => void)[] = [
-			registerAsyncCodemodeWorkerFloor(() => {
-				const cfg = resolveAsyncConfig();
-				return cfg.enabled ? cfg.maxConcurrent + ASYNC_WORKER_FOREGROUND_HEADROOM : 0;
-			}),
-		];
+		const unsubscribers: (() => void)[] = [];
+		const dispose = () => {
+			disposed = true;
+			for (const off of unsubscribers.splice(0)) off();
+		};
+		pi.on("session_start", (_event, ctx) => {
+			const sessionId = ctx.sessionManager.getSessionId();
+			unsubscribers.push(
+				registerAsyncCodemodeWorkerFloor(() => {
+					const cfg = resolveAsyncConfig();
+					return cfg.enabled ? cfg.maxConcurrent + ASYNC_WORKER_FOREGROUND_HEADROOM : 0;
+				}),
+				registerSessionResourceCleanup((id) => {
+					if (id !== undefined && id !== sessionId) return;
+					dispose();
+					void asyncManager.cancelAll("Session disposed");
+				}),
+			);
+		});
 		if (typeof pi.events?.on === "function" && typeof pi.events?.emit === "function") {
 			unsubscribers.push(
 				pi.events.on(CODEMODE_RPC_STOP_CHANNEL, (payload) => {
@@ -141,12 +160,9 @@ export function createCodemodeExtension(options: CodemodeExtensionOptions = {}):
 			flushAllPending();
 			inTurn = false;
 		});
-		pi.on("session_switch", async () => {
-			await asyncManager.cancelAll("Session switched");
-		});
-		pi.on("session_shutdown", async () => {
-			await asyncManager.cancelAll("Session shutdown");
-			for (const off of unsubscribers.splice(0)) off();
+		pi.on("session_shutdown", async (event) => {
+			await asyncManager.cancelAll(`Session shutdown (${event.reason})`);
+			dispose();
 		});
 
 		pi.registerTool({
