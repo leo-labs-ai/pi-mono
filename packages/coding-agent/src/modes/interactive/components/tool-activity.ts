@@ -22,9 +22,7 @@ const toolLabels = new Map<string, readonly [string, string]>([
 type ToolActivity = NonNullable<ReturnType<ToolExecutionComponent["getActivity"]>>;
 type ThinkingSegment = Extract<AssistantActivitySegment, { kind: "thinking" }>;
 
-type GroupEntry =
-	| { kind: "tool"; tool: ToolExecutionComponent; activity: ToolActivity }
-	| ThinkingSegment;
+type GroupEntry = { kind: "tool"; tool: ToolExecutionComponent; activity: ToolActivity } | ThinkingSegment;
 
 type GroupHead =
 	| { kind: "tool"; component: ToolExecutionComponent; runIndex: -1 }
@@ -162,14 +160,16 @@ export class ToolActivityContainer extends Container {
 
 	/** Moves focus to the parent call when its focused nested call left the preview, so repeated keys act on the row shown as focused. */
 	private reconcileFocus(): void {
-		const group = this.focus && this.groups.find((candidate) => sameHead(candidate.head, this.focus!.head));
-		if (!this.focus || !group) return;
+		const focus = this.focus;
+		if (!focus) return;
+		const group = this.groups.find((candidate) => sameHead(candidate.head, focus.head));
+		if (!group) return;
 		const stops = ToolActivityContainer.stops(group.entries);
-		if (stops.some((stop) => sameStop(stop, this.focus.stop))) return;
-		if (this.focus.stop.kind === "tool" && this.focus.stop.call) {
-			this.focus = { head: this.focus.head, stop: { kind: "tool", tool: this.focus.stop.tool } };
+		if (stops.some((stop) => sameStop(stop, focus.stop))) return;
+		if (focus.stop.kind === "tool" && focus.stop.call) {
+			this.focus = { head: focus.head, stop: { kind: "tool", tool: focus.stop.tool } };
 		} else if (stops.length > 0) {
-			this.focus = { head: this.focus.head, stop: stops[0] };
+			this.focus = { head: focus.head, stop: stops[0] };
 		} else {
 			this.focus = undefined;
 		}
