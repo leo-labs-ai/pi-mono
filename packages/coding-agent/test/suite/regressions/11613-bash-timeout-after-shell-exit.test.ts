@@ -1,6 +1,10 @@
+import { once } from "node:events";
 import { tmpdir } from "node:os";
-import { describe, expect, it } from "vitest";
+import * as childProcess from "child_process";
+import { describe, expect, it, vi } from "vitest";
 import { createBashTool } from "../../../src/core/tools/bash.ts";
+
+vi.mock("child_process", { spy: true });
 
 /**
  * Regression test for https://github.com/earendil-works/pi/issues/11613
@@ -16,8 +20,8 @@ import { createBashTool } from "../../../src/core/tools/bash.ts";
 describe.skipIf(process.platform === "win32")("issue #11613 bash timeout after the shell exited", () => {
 	const bashTool = createBashTool(tmpdir());
 
-	async function runExpectingTimeout(command: string, timeout: number): Promise<string> {
-		const error = await bashTool.execute("test-11613", { command, timeout }).then(
+	async function runExpectingTimeout(command: string, timeout: number, signal?: AbortSignal): Promise<string> {
+		const error = await bashTool.execute("test-11613", { command, timeout }, signal).then(
 			() => undefined,
 			(err: unknown) => err,
 		);
@@ -26,14 +30,50 @@ describe.skipIf(process.platform === "win32")("issue #11613 bash timeout after t
 	}
 
 	it("reports the shell's exit code when background processes kept writing until the timeout", async () => {
-		const message = await runExpectingTimeout(
-			"(while true; do echo tick; sleep 0.02; done) & sleep 0.2; echo boom >&2; exit 3",
+		const { spawn } = await vi.importActual<typeof childProcess>("child_process");
+		const spawned = Promise.withResolvers<childProcess.ChildProcess>();
+		vi.mocked(childProcess.spawn).mockImplementationOnce((...args) => {
+			const child = spawn(...args);
+			spawned.resolve(child);
+			return child;
+		});
+		const kill = vi.spyOn(process, "kill");
+		const controller = new AbortController();
+
+		// #713: advance only the JS clock, not the OS scheduler. The background writer must
+		// keep the real pipe active past the 100ms idle grace, even on a loaded worker.
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		const execution = runExpectingTimeout(
+			"(for ((i = 0; i < 200; i++)); do echo tick; sleep 0.02; done) & echo boom >&2; exit 3",
 			1,
+			controller.signal,
 		);
-		expect(message).toContain("boom");
-		expect(message).toMatch(
-			/Command timed out after 1 seconds\. The shell exited with code 3 after 0\.\d seconds, but background processes it started kept writing output until the timeout\. Earlier steps may have completed\.$/,
-		);
+		const prematureFinish = execution.then(() => {
+			throw new Error("Bash finished before the test advanced to its deadline");
+		});
+		try {
+			const child = await Promise.race([spawned.promise, prematureFinish]);
+			const { stdout, pid } = child;
+			if (!stdout || pid === undefined) throw new Error("Expected a shell with piped stdout");
+			const exited = once(child, "exit");
+			vi.advanceTimersByTime(200);
+			await exited;
+			for (let elapsed = 200; elapsed < 1000; elapsed += 50) {
+				await Promise.race([once(stdout, "data", { signal: controller.signal }), prematureFinish]);
+				vi.advanceTimersByTime(50);
+			}
+
+			expect(kill).toHaveBeenCalledWith(-pid, "SIGKILL");
+			const message = await execution;
+			expect(message).toContain("boom");
+			expect(message).toMatch(
+				/Command timed out after 1 seconds\. The shell exited with code 3 after 0\.2 seconds, but background processes it started kept writing output until the timeout\. Earlier steps may have completed\.$/,
+			);
+		} finally {
+			controller.abort();
+			kill.mockRestore();
+			vi.useRealTimers();
+		}
 	});
 
 	it("keeps partial output and warns about completed steps while the shell was still running", async () => {
