@@ -112,6 +112,7 @@ Release numbers track the fork's GitHub Packages releases, versioned in lockstep
 - **Upstream-scoped extensions reuse the fork’s host modules.** Restore `@earendil-works/pi-{coding-agent,agent-core,tui,ai}` aliases (including existing compat/oauth/providers-all entries) in both the unbundled Node loader and embedded virtual modules. Third-party extensions such as the pinned Codex adapter and pi-fff no longer fail to resolve host imports; aliases point at the same module instances, not a second installed runtime.
 - **Compaction distinguishes volatile snapshots from standing constraints (PMF-1).** The prompts keep observation time and source for quota, load, remote heads, and board state and instruct the next agent to re-read them. Split-turn checkpoint requests include the early turn's evidence so newer direct user decisions can clear stale blockers.
 - **Codemode keeps error names and messages in JSON**, including `Promise.allSettled()` rejection reasons. Bash timeouts still show partial output and now warn that earlier steps may have completed. Tool descriptions are unchanged.
+- **Claude Sonnet 5.5 compaction avoids a thinking-mode HTTP 400.** Off requests on Anthropic, its Cloudflare AI Gateway passthrough, and ClawRouter send `thinking.type=between_tools` instead of `disabled`, including on the ClawRouter 200k alias. This skips up-front thinking; other Claude models keep their existing modes ([my-pi#2148](https://github.com/leo-labs-ai/my-pi/issues/2148)).
 
 ### Changed
 

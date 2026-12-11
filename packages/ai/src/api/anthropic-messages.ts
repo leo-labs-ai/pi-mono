@@ -1472,10 +1472,18 @@ function buildParams(
 	const initialTools = initialSystemMessage?.toolsAdded ?? [];
 	const nativeToolChanges =
 		compat.supportsMidConvoSystemMessages && compat.supportsMidConvoToolChanges && initialTools.length > 0;
-	const thinkingDisabled =
-		model.reasoning && options?.thinkingEnabled === false && model.thinkingLevelMap?.off !== null;
-	// Effort cannot change between messages while thinking is disabled, so "off" sends no effort markers.
-	const effortMessages = model.compat?.supportsMidConvoEffort === true && !thinkingDisabled;
+	const thinkingOff = model.reasoning && options?.thinkingEnabled === false;
+	// Sonnet 5.5 rejects disabled thinking. Its lowest mode skips up-front thinking,
+	// even when the catalog still has off: null because full disable is unsupported.
+	const betweenTools =
+		thinkingOff &&
+		(model.provider === "anthropic" ||
+			model.provider === "clawrouter" ||
+			model.provider === "cloudflare-ai-gateway") &&
+		/^claude-sonnet-5[.-]5(?:-200k)?$/.test(model.id);
+	const thinkingDisabled = thinkingOff && model.thinkingLevelMap?.off !== null;
+	// Off-mode requests must not replay higher effort markers or add adaptive block binding.
+	const effortMessages = model.compat?.supportsMidConvoEffort === true && !thinkingDisabled && !betweenTools;
 	const converted = convertMessages(
 		conversationMessages,
 		isOAuthToken,
@@ -1530,6 +1538,7 @@ function buildParams(
 	if (
 		options?.temperature !== undefined &&
 		!options?.thinkingEnabled &&
+		!betweenTools &&
 		model.compat?.supportsMidConvoEffort !== true &&
 		compat.supportsTemperature
 	) {
@@ -1550,7 +1559,9 @@ function buildParams(
 		}
 	}
 
-	if (thinkingDisabled) {
+	if (betweenTools) {
+		params.thinking = { type: "between_tools" };
+	} else if (thinkingDisabled) {
 		// No effort is sent, so the model default applies. Anthropic rejects `block_binding`
 		// with disabled thinking.
 		params.thinking = { type: "disabled" };
