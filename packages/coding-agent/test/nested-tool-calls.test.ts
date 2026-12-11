@@ -186,6 +186,42 @@ describe("NestedToolCallRunner", () => {
 		expect(maxActive).toEqual({ sequential: 1, parallel: 3 });
 	});
 
+	it("inherits a detached parent's queue slot and emits no foreground events", async () => {
+		const entered = Promise.withResolvers<void>();
+		const enterChild = Promise.withResolvers<void>();
+		const log: string[] = [];
+		const leaf: AgentTool = {
+			name: "leaf",
+			label: "Leaf",
+			description: "Leaf",
+			parameters: Type.Object({}),
+			async execute(id) {
+				log.push(id);
+				return { content: [], details: {} };
+			},
+		};
+		const tools = [leaf];
+		const { runner, events } = createRunner(tools, { sequential: true });
+		tools.push({
+			...leaf,
+			name: "parent",
+			async execute(id) {
+				entered.resolve();
+				await enterChild.promise;
+				return (await runner.execute(id, "leaf", {})).result;
+			},
+		});
+		const detached = runner.execute("job", "parent", {}, { detached: true });
+		await entered.promise;
+		const other = runner.execute("other", "leaf", {}, { detached: true });
+		enterChild.resolve();
+		await Promise.all([detached, other]);
+		expect(log).toEqual(["job/bg-1/bg-3", "other/bg-2"]);
+		expect(events).toEqual([]);
+		expect(runner.takeRecord("job")).toBeUndefined();
+		expect(runner.takeRecord("job/bg-1")).toBeUndefined();
+	}, 2000);
+
 	it("skips an aborted detached call queued behind foreground work (#725)", async () => {
 		const started = Promise.withResolvers<void>();
 		const release = Promise.withResolvers<void>();
