@@ -175,11 +175,18 @@ export class ToolActivityContainer extends Container {
 		}
 	}
 
+	private focusedStop(group?: ActivityGroup): GroupStop | undefined {
+		const focus = this.focus;
+		if (!focus) return undefined;
+		const focusedGroup = group ?? this.groups.find((candidate) => sameHead(candidate.head, focus.head));
+		if (!focusedGroup || !sameHead(focusedGroup.head, focus.head)) return undefined;
+		const stops = ToolActivityContainer.stops(focusedGroup.entries);
+		return stops[ToolActivityContainer.locate(stops, focus.stop)];
+	}
+
 	/** Shows the focus on the nested call row, and nowhere else. */
 	private markFocus(): void {
-		const group = this.focus && this.groups.find((candidate) => sameHead(candidate.head, this.focus!.head));
-		const stops = group ? ToolActivityContainer.stops(group.entries) : [];
-		const stop = this.focus ? stops[ToolActivityContainer.locate(stops, this.focus.stop)] : undefined;
+		const stop = this.focusedStop();
 		for (const g of this.groups) {
 			for (const entry of g.entries) {
 				if (entry.kind === "tool") {
@@ -231,9 +238,7 @@ export class ToolActivityContainer extends Container {
 	toggleFocused(): void {
 		if (this.isExpanded()) return;
 		this.reconcileFocus();
-		const group = this.focus && this.groups.find((candidate) => sameHead(candidate.head, this.focus!.head));
-		const stops = group ? ToolActivityContainer.stops(group.entries) : [];
-		const stop = this.focus ? stops[ToolActivityContainer.locate(stops, this.focus.stop)] : undefined;
+		const stop = this.focusedStop();
 		if (!stop) return;
 		if (stop.kind === "thinking") {
 			stop.assistant.toggleThinkingRun(stop.runIndex);
@@ -481,11 +486,7 @@ export class ToolActivityContainer extends Container {
 			);
 
 			if (open) {
-				const stops = ToolActivityContainer.stops(entries);
-				const focused =
-					this.focus && sameHead(this.focus.head, head)
-						? stops[ToolActivityContainer.locate(stops, this.focus.stop)]
-						: undefined;
+				const focused = this.focusedStop(group);
 				let toolIndex = 0;
 				let thinkingIndex = 0;
 				for (const entry of entries) {
@@ -493,8 +494,7 @@ export class ToolActivityContainer extends Container {
 						thinkingIndex++;
 						if (
 							focused?.kind === "thinking" &&
-							focused.assistant === entry.assistant &&
-							focused.runIndex === entry.runIndex
+							sameStop(focused, { kind: "thinking", assistant: entry.assistant, runIndex: entry.runIndex })
 						) {
 							visible.push(
 								new Text(theme.fg("accent", `  › thinking ${thinkingIndex} of ${thinkingCount}`), 0, 0),

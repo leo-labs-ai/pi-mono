@@ -752,6 +752,13 @@ describe("ToolActivityContainer thinking and tool grouping", () => {
 		expect(collapsed).not.toContain("RAW_REDACTED_SECRET");
 		expect(collapsed).not.toContain("OPAQUE_SIG_SECRET");
 
+		// Ctrl+T controls the thinking rows, but does not itself open a collapsed group.
+		assistant.setHideThinkingBlock(false);
+		const collapsedWithThinkingEnabled = text(container);
+		expect(collapsedWithThinkingEnabled).toContain("▸ Ran 1 tool");
+		expect(collapsedWithThinkingEnabled).not.toContain("[Reasoning redacted]");
+		assistant.setHideThinkingBlock(true);
+
 		// Open group & reveal thinking via keyboard Alt+J / Alt+O: shows only placeholder.
 		container.moveFocus(1);
 		expect(text(container)).toContain("thinking 1 of 1");
