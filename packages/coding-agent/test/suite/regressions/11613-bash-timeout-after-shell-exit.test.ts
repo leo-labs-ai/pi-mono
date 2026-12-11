@@ -43,8 +43,10 @@ describe.skipIf(process.platform === "win32")("issue #11613 bash timeout after t
 		// #713: advance only the JS clock, not the OS scheduler. The background writer must
 		// keep the real pipe active past the 100ms idle grace, even on a loaded worker.
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		// Bound the fixture's lifetime on failure, but distinguish natural EOF from a group kill.
+		const writerFinished = "writer finished without being killed";
 		const execution = runExpectingTimeout(
-			"(for ((i = 0; i < 200; i++)); do echo tick; sleep 0.02; done) & echo boom >&2; exit 3",
+			`(i=0; while [ "$i" -lt 200 ]; do echo tick; sleep 0.02; i=$((i + 1)); done; echo '${writerFinished}') & echo boom >&2; exit 3`,
 			1,
 			controller.signal,
 		);
@@ -66,6 +68,7 @@ describe.skipIf(process.platform === "win32")("issue #11613 bash timeout after t
 			expect(kill).toHaveBeenCalledWith(-pid, "SIGKILL");
 			const message = await execution;
 			expect(message).toContain("boom");
+			expect(message).not.toContain(writerFinished);
 			expect(message).toMatch(
 				/Command timed out after 1 seconds\. The shell exited with code 3 after 0\.2 seconds, but background processes it started kept writing output until the timeout\. Earlier steps may have completed\.$/,
 			);
