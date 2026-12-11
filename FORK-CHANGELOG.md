@@ -10,6 +10,11 @@ Release numbers track the fork's GitHub Packages releases, versioned in lockstep
 
 - `pi session-history` recognizes normalized working directories, including case differences on Windows, when listing sessions and recording project moves. The command also appears in the CLI synopsis and subcommand help list ([#721](https://github.com/leo-labs-ai/pi-mono/issues/721)).
 
+### Durable build and dependency checks
+
+- Fixed the IndexedDB storage build with DOM typings that require a mutable transaction store list ([#655](https://github.com/leo-labs-ai/pi-mono/issues/655)).
+- `npm run check` now rejects dependencies declared in both `dependencies` and `devDependencies` across the repository, so npm cannot install them as dev-only ([#696](https://github.com/leo-labs-ai/pi-mono/issues/696)).
+
 ### Experimental async Code Mode
 
 - **Opt-in detached async Code Mode runtime seam (`default: false`).** Added a small generic `options.detached` path in `NestedToolCallRunner.execute` (keeping validation, sequential locks, and `tool_call`/`tool_result` permission hooks intact without polluting foreground turn events) and a session-scoped `CodemodeAsyncJobManager` in `packages/coding-agent/src/extensions/codemode/async-jobs.ts`. Opt in with `PI_EXPERIMENTAL_ASYNC_CODEMODE=1` or `settings.codemode.async: true`; `PI_EXPERIMENTAL_ASYNC_CODEMODE=0` always disables. The separate `my-pi` companion exposes `/codemode-async on`. Enforces bounded concurrency (`1-16`, default `4`, with auto-sized QuickJS worker pool headroom `maxConcurrent + 2` while respecting explicit `PI_CODEMODE_MAX_WORKERS`), bounded detached timeout (`<= 2h`), detached interactive-tool guards (`ask_user_question`/`AskUserQuestion`/`codemode`), session-switch/shutdown cancellation, `footer-activity:set` + `codemode:rpc:stop` event-bus control, and at-most-once trailing `codemode-async-result` follow-up delivery without mutating `systemPrompt` or `tools[]`. Tests: `packages/coding-agent/test/suite/agent-session-codemode-async.test.ts`.
