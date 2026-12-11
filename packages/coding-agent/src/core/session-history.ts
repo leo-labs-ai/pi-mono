@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { normalizePath, resolvePath } from "../utils/paths.ts";
-import { getDefaultSessionDirPath, readSessionHeaderForDiscovery } from "./session-manager.ts";
+import { normalizePath, pathsEqual, resolvePath } from "../utils/paths.ts";
+import { getDefaultSessionDirPath, readSessionHeaderForDiscovery, type SessionHeader } from "./session-manager.ts";
 
 interface SessionReference {
 	file: string;
@@ -34,13 +34,18 @@ function recordDirectory(cwd: string, agentDir: string): string {
 	return join(getDefaultSessionDirPath(cwd, agentDir), "moves", key);
 }
 
+function headerMatchesCwd(header: SessionHeader | null, cwd: string): header is SessionHeader {
+	// A stored cwd must identify a workspace independently of the directory running Pi.
+	return typeof header?.cwd === "string" && isAbsolute(header.cwd) && pathsEqual(header.cwd, cwd);
+}
+
 function sessionsAt(cwd: string, agentDir: string): SessionReference[] {
 	const dir = getDefaultSessionDirPath(cwd, agentDir);
 	return directoryEntries(dir).flatMap((entry) => {
 		if (!entry.isFile() || !entry.name.endsWith(".jsonl")) return [];
 		const header = readSessionHeaderForDiscovery(join(dir, entry.name));
 		// The legacy directory encoding is not one-to-one. Check the exact workspace in the header.
-		return header?.cwd === cwd ? [{ file: entry.name, id: header.id }] : [];
+		return headerMatchesCwd(header, cwd) ? [{ file: entry.name, id: header.id }] : [];
 	});
 }
 
@@ -87,7 +92,7 @@ export function listSessionHistory(cwd: string, agentDir: string): string[] {
 			const path = join(dir, file);
 			if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) continue;
 			const header = readSessionHeaderForDiscovery(path);
-			if (header?.cwd === record.from && header.id === id) paths.add(path);
+			if (headerMatchesCwd(header, record.from) && header.id === id) paths.add(path);
 		}
 	}
 	return [...paths].sort();

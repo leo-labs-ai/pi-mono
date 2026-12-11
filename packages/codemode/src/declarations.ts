@@ -32,6 +32,10 @@ const MAX_TAG_CHARS = 80;
 /** Characters that end a `//` comment. */
 const LINE_TERMINATORS = /[\r\n\u2028\u2029]/g;
 
+/** Model-facing description of the sandbox’s `store()` and `load()` globals. */
+export const CODEMODE_STORE_DESCRIPTION =
+	"`store(key, value)` and `load(key)` keep small JSON values (IDs, summaries) across codemode calls until deleted with `store(key, undefined)`; do not store raw tool output. A write over the size limit returns false with a warning.";
+
 export interface RenderDeclarationsOptions {
 	tools?: readonly CodemodeTool[];
 	globals?: readonly CodemodeTool[];

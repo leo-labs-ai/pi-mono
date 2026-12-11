@@ -16,6 +16,7 @@ pi auth login <provider> [--api-key] [--no-browser]
 pi auth logout <provider>
 pi auth <check|print-api-key|print-bearer-token> [options]
 pi mcp <add|remove|list|login|logout> [options]
+pi session-history [--moved-from <absolute-old-path>]
 ```
 
 <a id="modes"></a>
@@ -83,7 +84,7 @@ See [Choose a Model](models.md) for model selection and [Providers](providers.md
 pi --continue
 ```
 
-See [Sessions and Context](sessions.md) for resuming, forking, naming, and storing sessions.
+See [Sessions and Context](sessions.md) for resuming, forking, naming, and storing sessions. Use `pi session-history` to list transcript paths for the current project and its explicitly recorded moves.
 
 - `-c`, `--continue`<br>
   Continues the most recent session for the current directory.

@@ -1,4 +1,5 @@
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
+import { CODEMODE_STORE_DESCRIPTION } from "@earendil-works/pi-codemode/declarations";
 import { CODEMODE_SOURCE_GRAMMAR } from "@earendil-works/pi-codemode/source";
 import { obj, str } from "@earendil-works/pi-schema";
 import { type AssistantMessage, fauxAssistantMessage, fauxText } from "@leo-labs-ai/pi-ai";
@@ -26,6 +27,8 @@ describe("code mode description and section", () => {
 		const text = codemodeDescription(false);
 		expect(text).toContain("`await tools.<name>({ ...args })`");
 		expect(text).toContain("searchTools(query");
+		// #721: keep the store docs in sync with the coding agent.
+		expect(text).toContain(`- ${CODEMODE_STORE_DESCRIPTION}`);
 		expect(text).toContain("The `codemode` section of the system prompt lists the tools scripts can call");
 		expect(text).not.toContain("`models`");
 		expect(codemodeDescription(true)).toContain("`models`");

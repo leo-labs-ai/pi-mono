@@ -24,6 +24,7 @@
 import { join } from "node:path";
 import type { CodemodeJsonSchema, CodemodeTool } from "@earendil-works/pi-codemode";
 import {
+	CODEMODE_STORE_DESCRIPTION,
 	renderDeclarations,
 	renderToolOutputType,
 	renderToolSample,
@@ -151,7 +152,7 @@ function describeGlobals(models: boolean): string {
 	const lines = [
 		"Globals:",
 		"- `text(value)`, `image(dataUrlOrImageBlock)`, `console.log(...)`, and top-level `return` add output; `exit()` ends the script. With several text items, each starts with a `==> text N/M <==` line, and `console` lines follow the other output in one `<console_output>` block. `image()` also saves the image to a temp file and the result names its path.",
-		"- `store(key, value)` and `load(key)` keep small JSON values (IDs, summaries) across codemode calls until deleted with `store(key, undefined)`; do not store raw tool output. A write over the size limit returns false with a warning.",
+		`- ${CODEMODE_STORE_DESCRIPTION}`,
 		`- \`${renderDeclarations({ globals: [shellQuoteGlobal] })}\`: Quote one POSIX shell argument; insert without surrounding quotes.`,
 		"- `ALL_TOOLS`, `await searchTools(query, { limit?, namespace? })`, `await describeTool(name)`, `await describeNamespace(name)`: find unlisted tools, such as MCP tools.",
 	];
