@@ -150,45 +150,40 @@ function sanitizeLabel(raw: string): string | undefined {
 export function parseCodemodeAsyncOptions(source: string, config: CodemodeAsyncConfig): ParsedCodemodeAsyncOptions {
 	const firstNewline = source.indexOf("\n");
 	const firstLine = firstNewline === -1 ? source : source.slice(0, firstNewline);
-	const rest = firstNewline === -1 ? "" : source.slice(firstNewline);
 	const trimmed = firstLine.replace(/\r$/, "").trimStart();
+	const blocking: ParsedCodemodeAsyncOptions = {
+		detach: { kind: "blocking" },
+		label: undefined,
+		timeoutMs: undefined,
+		hostSource: source,
+	};
 
-	if (!trimmed.startsWith(OPTIONS_PREFIX)) {
-		if (!config.enabled || config.defaultDetachAfterMs === undefined) {
-			return { detach: { kind: "blocking" }, label: undefined, timeoutMs: undefined, hostSource: source };
+	let fields: Record<string, unknown> = {};
+	let rest: string;
+	if (trimmed.startsWith(OPTIONS_PREFIX)) {
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(trimmed.slice(OPTIONS_PREFIX.length).trim());
+		} catch {
+			// Let @earendil-works/pi-codemode report its canonical JSON parse error.
+			return blocking;
 		}
-		const detach: CodemodeDetachPolicy =
-			config.defaultDetachAfterMs === 0 ? { kind: "immediate" } : { kind: "after", ms: config.defaultDetachAfterMs };
-		return {
-			detach,
-			label: undefined,
-			timeoutMs: config.maxTimeoutMs,
-			hostSource: `${OPTIONS_PREFIX} {"timeout_ms":${config.maxTimeoutMs}}\n${source}`,
-		};
+		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return blocking;
+		fields = { ...(parsed as Record<string, unknown>) };
+		rest = firstNewline === -1 ? "" : source.slice(firstNewline);
+	} else {
+		if (!config.enabled || config.defaultDetachAfterMs === undefined) return blocking;
+		// The synthesized options line must leave the original script intact below it.
+		rest = `\n${source}`;
 	}
-
-	const directive = trimmed.slice(OPTIONS_PREFIX.length).trim();
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(directive);
-	} catch {
-		// Let @earendil-works/pi-codemode report its canonical JSON parse error.
-		return { detach: { kind: "blocking" }, label: undefined, timeoutMs: undefined, hostSource: source };
-	}
-	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-		return { detach: { kind: "blocking" }, label: undefined, timeoutMs: undefined, hostSource: source };
-	}
-
-	const fields: Record<string, unknown> = { ...(parsed as Record<string, unknown>) };
-	const hasAsyncKeys = ASYNC_OPTION_KEYS.some((key) => Object.hasOwn(fields, key));
 
 	if (!config.enabled) {
-		if (hasAsyncKeys) {
+		if (ASYNC_OPTION_KEYS.some((key) => Object.hasOwn(fields, key))) {
 			throw new Error(
 				`Async codemode is disabled (experimental, default off). Enable with ${ASYNC_CODEMODE_ENV}=1 or settings.codemode.async=true.`,
 			);
 		}
-		return { detach: { kind: "blocking" }, label: undefined, timeoutMs: undefined, hostSource: source };
+		return blocking;
 	}
 
 	let asyncFlag: boolean | undefined;

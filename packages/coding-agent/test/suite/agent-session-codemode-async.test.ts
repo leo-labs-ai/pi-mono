@@ -148,6 +148,23 @@ describe("AgentSession experimental async codemode", () => {
 		expect(getMessageText(result)).toMatch(/disabled/i);
 	});
 
+	it.each([0, 750])("applies the same default detachment with or without an options line (%i ms, #725)", (ms) => {
+		const cfg = resolveCodemodeAsyncConfig(
+			{ async: true, asyncDetachAfterMs: ms, asyncMaxTimeoutMs: 5_000 },
+			undefined,
+			"",
+		);
+		const source = '// Preserve the script and its line breaks.\r\nreturn "ok";';
+		const expected = {
+			detach: ms === 0 ? { kind: "immediate" } : { kind: "after", ms },
+			label: undefined,
+			timeoutMs: 5_000,
+			hostSource: `// @options: {"timeout_ms":5000}\n${source}`,
+		};
+		expect(parseCodemodeAsyncOptions(source, cfg)).toEqual(expected);
+		expect(parseCodemodeAsyncOptions(`// @options: {}\n${source}`, cfg)).toEqual(expected);
+	});
+
 	it("detaches when opted in, answers a concurrent user turn, delivers completion once, and keeps outbound prefix byte-identical", async () => {
 		const gate = Promise.withResolvers<string>();
 		const { harness, events } = await setup({ delayToolGate: () => gate.promise });
