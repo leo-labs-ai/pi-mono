@@ -458,10 +458,10 @@ export class CodemodeAsyncJobManager {
 		return true;
 	}
 
-	/** Invalidate work from this session before aborting it, so late settlement cannot deliver. */
+	/** Invalidate old-branch or ending-session work before aborting it, so late settlement cannot deliver. */
 	async shutdown(reason: string): Promise<void> {
 		this.epoch += 1;
-		await this.cancelAll(reason);
+		if (this.active.size > 0) await this.cancelAll(reason);
 	}
 
 	/** Cancel active jobs without invalidating their completion notices. */

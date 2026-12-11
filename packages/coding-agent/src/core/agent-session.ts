@@ -139,6 +139,7 @@ import {
 	SessionManager,
 	type SessionProjection,
 } from "./session-manager.ts";
+import { notifySessionTreeCommit } from "./session-tree-commit.ts";
 import {
 	applyToolModifiers,
 	type CacheWarmingMode,
@@ -4503,6 +4504,9 @@ export class AgentSession {
 			if (label && !summaryText) {
 				this.sessionManager.appendLabelChange(targetId, label);
 			}
+
+			// Invalidate branch-bound work before any awaited session_tree handler can yield on the new leaf.
+			notifySessionTreeCommit(this.sessionManager);
 
 			// Update finalized context from the canonical session projection.
 			this._refreshFinalizedContext();

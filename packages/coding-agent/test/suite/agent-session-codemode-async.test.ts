@@ -454,62 +454,95 @@ describe("AgentSession experimental async codemode", () => {
 		});
 	});
 
-	it("does not write or wake the selected branch when an old job settles after tree navigation (#725)", async () => {
-		const entered = Promise.withResolvers<void>();
-		const gate = Promise.withResolvers<string>();
-		const { harness, events } = await setup({
-			settings: { codemode: { async: true } },
-			delayToolGate: () => {
-				entered.resolve();
-				return gate.promise;
-			},
-		});
-		harness.setResponses([fauxAssistantMessage("root")]);
-		await harness.session.prompt("common ancestor");
-		const root = harness.sessionManager.getLeafId()!;
-		harness.setResponses([fauxAssistantMessage("destination")]);
-		await harness.session.prompt("make a separate destination branch");
-		const destination = harness.sessionManager.getLeafId()!;
-		await harness.session.navigateTree(root);
+	it.each(["committed", "vetoed", "aborted summary"] as const)(
+		"settles detached work after %s tree navigation (#725)",
+		async (navigation) => {
+			const entered = Promise.withResolvers<void>();
+			const gate = Promise.withResolvers<string>();
+			let veto = false;
+			const { harness, events } = await setup({
+				settings: { codemode: { async: true } },
+				delayToolGate: () => {
+					entered.resolve();
+					return gate.promise;
+				},
+				extraExtensions: [
+					(pi) => {
+						pi.on("session_before_tree", () => (veto ? { cancel: true } : undefined));
+					},
+				],
+			});
+			harness.setResponses([fauxAssistantMessage("root")]);
+			await harness.session.prompt("common ancestor");
+			const root = harness.sessionManager.getLeafId()!;
+			harness.setResponses([fauxAssistantMessage("destination")]);
+			await harness.session.prompt("make a separate destination branch");
+			const destination = harness.sessionManager.getLeafId()!;
+			await harness.session.navigateTree(root);
 
-		harness.setResponses([
-			fauxAssistantMessage([
-				fauxToolCall("codemode", {
-					code:
-						'// @options: {"async": true}\n' +
-						'await tools.slow_work({ tag: "old branch" });\n' +
-						'store("old-branch-key", "should never be written");',
-				}),
-			]),
-			fauxAssistantMessage("started"),
-		]);
-		await harness.session.prompt("start work on the origin branch");
-		await entered.promise;
-		const jobId = extractJobId(getMessageText(getToolResult(harness, "codemode")));
+			harness.setResponses([
+				fauxAssistantMessage([
+					fauxToolCall("codemode", {
+						code:
+							'// @options: {"async": true}\n' +
+							'await tools.slow_work({ tag: "old branch" });\n' +
+							'store("old-branch-key", "should never be written");',
+					}),
+				]),
+				fauxAssistantMessage("started"),
+			]);
+			await harness.session.prompt("start work on the origin branch");
+			await entered.promise;
+			const jobId = extractJobId(getMessageText(getToolResult(harness, "codemode")));
 
-		const unexpectedWake = vi.fn(() => fauxAssistantMessage("unexpected wake on destination"));
-		harness.setResponses([unexpectedWake]);
-		await expect(harness.session.navigateTree(destination)).resolves.toMatchObject({ cancelled: false });
-		gate.resolve("late result");
-		await vi.waitFor(async () => {
-			const listed = await rpcCall<{ data: { active: unknown[]; recent: { id: string; state: string }[] } }>(
-				events,
-				CODEMODE_RPC_LIST_CHANNEL,
-				{},
+			const origin = harness.sessionManager.getLeafId();
+			const wake = vi.fn(() => fauxAssistantMessage("detached result received"));
+			const abortSummary = vi.fn(() => {
+				harness.session.abortBranchSummary();
+				return fauxAssistantMessage("aborted branch summary", { stopReason: "aborted" });
+			});
+			const committed = navigation === "committed";
+			const summarize = navigation === "aborted summary";
+			veto = navigation === "vetoed";
+			harness.setResponses(summarize ? [abortSummary, wake] : [wake]);
+			const result = await harness.session.navigateTree(destination, { summarize });
+			expect(result.cancelled).toBe(!committed);
+			if (summarize) {
+				expect(abortSummary).toHaveBeenCalledOnce();
+				expect(result.aborted).toBe(true);
+			}
+			expect(harness.sessionManager.getLeafId()).toBe(committed ? destination : origin);
+			gate.resolve("late result");
+			await vi.waitFor(async () => {
+				const listed = await rpcCall<{ data: { active: unknown[]; recent: { id: string; state: string }[] } }>(
+					events,
+					CODEMODE_RPC_LIST_CHANNEL,
+					{},
+				);
+				expect(listed.data.active).toHaveLength(0);
+				expect(listed.data.recent[0]).toMatchObject({ id: jobId });
+			});
+			await harness.session.waitForIdle();
+			const branch = harness.sessionManager.getBranch();
+			const writes = branch.filter(
+				(entry) => entry.type === "custom" && entry.customType === CODEMODE_STORE_ENTRY_TYPE,
 			);
-			expect(listed.data.active).toHaveLength(0);
-			expect(listed.data.recent[0]).toMatchObject({ id: jobId });
-		});
-		await harness.session.waitForIdle();
-		expect(harness.sessionManager.getBranch()).not.toContainEqual(
-			expect.objectContaining({ type: "custom", customType: CODEMODE_STORE_ENTRY_TYPE }),
-		);
-		expect(harness.session.messages).not.toContainEqual(
-			expect.objectContaining({ role: "custom", customType: CODEMODE_ASYNC_RESULT_CUSTOM_TYPE }),
-		);
-		expect(unexpectedWake).not.toHaveBeenCalled();
-		expect(harness.sessionManager.getLeafId()).toBe(destination);
-	});
+			const notices = branch.filter(
+				(entry) => entry.type === "custom_message" && entry.customType === CODEMODE_ASYNC_RESULT_CUSTOM_TYPE,
+			);
+			if (committed) {
+				expect(writes).toEqual([]);
+				expect(notices).toEqual([]);
+				expect(wake).not.toHaveBeenCalled();
+				expect(harness.sessionManager.getLeafId()).toBe(destination);
+			} else {
+				expect(branch.some((entry) => entry.id === origin)).toBe(true);
+				expect(writes).toMatchObject([{ data: { set: { "old-branch-key": "should never be written" } } }]);
+				expect(notices).toMatchObject([{ details: { jobId, state: "completed" } }]);
+				expect(wake).toHaveBeenCalledOnce();
+			}
+		},
+	);
 
 	it("keeps a detached job on its branch through compaction and delivers its result once", async () => {
 		const entered = Promise.withResolvers<void>();

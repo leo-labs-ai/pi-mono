@@ -232,7 +232,7 @@ Async scripts are off by default. Opt in with `settings.codemode.async: true` or
 
 Timed scripts use background tool rules from the start, even when they return inline. Interactive tools such as `ask_user_question` are rejected before execution, and nested calls do not emit live foreground rows or get counted as foreground calls. Model and nested-tool usage count toward the session totals on the inline result or the detached completion notice. Use `// @options: {"async": false}` to run in the foreground when you need interactive tools or foreground nested-call recording.
 
-Starting tree navigation cancels active detached scripts before switching branches. They do not write to the destination branch's store or deliver completion there. Ending or replacing a session, including forking, also cancels its jobs. Compaction stays on the current branch and does not cancel them.
+Switching branches cancels active detached scripts; a veto or an aborted branch summary does not. Cancelled scripts do not write to the destination branch's store or deliver completion there. Ending or replacing a session, including forking, also cancels its jobs. Compaction stays on the current branch and does not cancel them.
 
 The core handles `codemode:rpc:stop` for extensions. The separate `my-pi` companion provides `/codemode-async`, `/codemode-jobs`, `/codemode-cancel`, and `TaskStop` integration; those controls are not built into this runtime.
 

@@ -8,6 +8,7 @@
 
 import { registerSessionResourceCleanup } from "@leo-labs-ai/pi-ai";
 import type { ExtensionAPI, ExtensionFactory } from "../../core/extensions/types.ts";
+import { onSessionTreeCommit } from "../../core/session-tree-commit.ts";
 import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.ts";
 import type { CodemodeMode } from "../../core/settings-manager.ts";
 import {
@@ -76,6 +77,9 @@ export function createCodemodeExtension(options: CodemodeExtensionOptions = {}):
 		pi.on("session_start", (_event, ctx) => {
 			const sessionId = ctx.sessionManager.getSessionId();
 			unsubscribers.push(
+				onSessionTreeCommit(ctx.sessionManager, () => {
+					void asyncManager.shutdown("Session tree changed");
+				}),
 				registerAsyncCodemodeWorkerFloor(() => {
 					const cfg = resolveAsyncConfig();
 					return cfg.enabled ? cfg.maxConcurrent + ASYNC_WORKER_FOREGROUND_HEADROOM : 0;
@@ -159,10 +163,6 @@ export function createCodemodeExtension(options: CodemodeExtensionOptions = {}):
 		pi.on("agent_end", () => {
 			flushAllPending();
 			inTurn = false;
-		});
-		pi.on("session_before_tree", async () => {
-			// Invalidate before changing the leaf: both store writes and wake-ups target the current branch.
-			await asyncManager.shutdown("Session tree navigation");
 		});
 		pi.on("session_shutdown", async (event) => {
 			await asyncManager.shutdown(`Session shutdown (${event.reason})`);
