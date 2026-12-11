@@ -337,6 +337,39 @@ describe("AssistantMessageComponent", () => {
 		]);
 	});
 
+	test("never leaks raw redacted thinking text or opaque signatures", () => {
+		initTheme("dark");
+
+		const message = createAssistantMessage([
+			{
+				type: "thinking",
+				thinking: "RAW_SECRET_REASONING_SHOULD_NEVER_RENDER",
+				thinkingSignature: "OPAQUE_SIGNATURE_PAYLOAD_12345",
+				redacted: true,
+			},
+			{ type: "text", text: "Visible answer" },
+		]);
+
+		const visibleComponent = new AssistantMessageComponent(message, false);
+		const visibleRendered = stripAnsi(visibleComponent.render(80).join("\n"));
+		expect(visibleRendered).toContain("[Reasoning redacted]");
+		expect(visibleRendered).toContain("Visible answer");
+		expect(visibleRendered).not.toContain("RAW_SECRET_REASONING_SHOULD_NEVER_RENDER");
+		expect(visibleRendered).not.toContain("OPAQUE_SIGNATURE_PAYLOAD_12345");
+
+		const hiddenComponent = new AssistantMessageComponent(message, true);
+		const hiddenRendered = stripAnsi(hiddenComponent.render(80).join("\n"));
+		expect(hiddenRendered).toContain("Thinking...");
+		expect(hiddenRendered).not.toContain("RAW_SECRET_REASONING_SHOULD_NEVER_RENDER");
+		expect(hiddenRendered).not.toContain("OPAQUE_SIGNATURE_PAYLOAD_12345");
+
+		hiddenComponent.toggleThinkingRun(0);
+		const toggledRendered = stripAnsi(hiddenComponent.render(80).join("\n"));
+		expect(toggledRendered).toContain("[Reasoning redacted]");
+		expect(toggledRendered).not.toContain("RAW_SECRET_REASONING_SHOULD_NEVER_RENDER");
+		expect(toggledRendered).not.toContain("OPAQUE_SIGNATURE_PAYLOAD_12345");
+	});
+
 	test("uses configured output padding for user messages", () => {
 		initTheme("dark");
 
