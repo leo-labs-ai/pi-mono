@@ -4,7 +4,7 @@
 
 ### Breaking Changes
 
-- `store()` no longer throws a `RangeError` for a value over `MAX_STORE_VALUE_CHARS` or a write that would pass `MAX_STORE_TOTAL_CHARS`. It skips that write, returns `false`, and adds a `store() warning:` console item naming the key, the value's size, the space used, and the five largest keys; the script keeps running and keeps its output and other writes. `store()` returns `true` for saved writes ([#692](https://github.com/leo-labs-ai/pi-mono/issues/692))
+- `store()` no longer throws a `RangeError` for a value over `MAX_STORE_VALUE_CHARS` or a write that would pass `MAX_STORE_TOTAL_CHARS`. It skips that write, returns `false`, and adds a `store() warning:` console item naming the key and the value's size. Only the store-full warning also lists the space used and up to five of the largest keys. The script keeps running and keeps its output and other writes. `store()` returns `true` for saved writes ([#692](https://github.com/leo-labs-ai/pi-mono/issues/692))
 
 ### Fixed
 

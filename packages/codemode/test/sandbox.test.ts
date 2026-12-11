@@ -595,6 +595,9 @@ describe.each(Object.keys(BACKENDS))("%s backend", (name) => {
 			);
 			expect(message).toContain("The key keeps its earlier value.");
 			expect(message).toContain("Show images with image()");
+			// #721: only the store-full warning reports overall usage and the largest keys.
+			expect(message).not.toContain("already use");
+			expect(message).not.toContain("Largest keys:");
 		});
 
 		// leo-labs-ai/pi-mono#692: the store fills across calls; the 5th 250k value used to fail the whole script.

@@ -296,7 +296,7 @@ ${chalk.bold("Commands:")}
   ${APP_NAME} auth <command>            Log in or out, print credentials, or check provider readiness
   ${APP_NAME} mcp <command>             Manage MCP servers
   ${APP_NAME} session-history           List current project history or record a project move
-  ${APP_NAME} <command> --help          Show help for install/remove/uninstall/update/list/config/auth/mcp
+  ${APP_NAME} <command> --help          Show help for install/remove/uninstall/update/list/config/auth/mcp/session-history
 
 ${chalk.bold("Options:")}
   --provider <name>              Provider to search for --model (requires --model)

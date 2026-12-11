@@ -6,6 +6,10 @@ Release numbers track the fork's GitHub Packages releases, versioned in lockstep
 
 ## [Unreleased]
 
+### Session history
+
+- `pi session-history` recognizes normalized working directories, including case differences on Windows, when listing sessions and recording project moves. The command also appears in the CLI synopsis and subcommand help list ([#721](https://github.com/leo-labs-ai/pi-mono/issues/721)).
+
 ### Durable build and dependency checks
 
 - Fixed the IndexedDB storage build with DOM typings that require a mutable transaction store list ([#655](https://github.com/leo-labs-ai/pi-mono/issues/655)).

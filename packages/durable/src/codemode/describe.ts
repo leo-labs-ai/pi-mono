@@ -6,7 +6,11 @@
  * description never does.
  */
 import type { CodemodeJsonSchema } from "@earendil-works/pi-codemode";
-import { renderToolSample, toCodemodeIdentifier } from "@earendil-works/pi-codemode/declarations";
+import {
+	CODEMODE_STORE_DESCRIPTION,
+	renderToolSample,
+	toCodemodeIdentifier,
+} from "@earendil-works/pi-codemode/declarations";
 import type { ToolRegistration } from "../harness/types.ts";
 import { MODELS_DESCRIPTION } from "./models.ts";
 
@@ -36,7 +40,7 @@ export function codemodeDescription(models: boolean): string {
 	const globals = [
 		"Globals:",
 		"- `text(value)`, `image(dataUrlOrImageBlock)`, `console.log(...)`, and top-level `return` add output; `exit()` ends the script. With several text items, each starts with a `==> text N/M <==` line, and `console` lines follow the other output in one `<console_output>` block. `image()` also saves the image to a temp file and the result names its path.",
-		"- `store(key, value)` and `load(key)` keep small JSON values (IDs, summaries) across codemode calls until deleted with `store(key, undefined)`; do not store raw tool output. A write over the size limit returns false with a warning.",
+		`- ${CODEMODE_STORE_DESCRIPTION}`,
 		"- `ALL_TOOLS`, `await searchTools(query, { limit?, namespace? })`, `await describeTool(name)`, `await describeNamespace(name)`: find tools the `codemode` section does not list.",
 	];
 	return [

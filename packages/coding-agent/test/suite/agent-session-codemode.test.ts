@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { CODEMODE_STORE_DESCRIPTION } from "@earendil-works/pi-codemode/declarations";
 import type { AgentTool } from "@leo-labs-ai/pi-agent-core";
 import {
 	type AssistantImages,
@@ -32,6 +33,7 @@ import {
 	CODEMODE_DOCS_PATH,
 	CODEMODE_STORE_ENTRY_TYPE,
 	type CodemodeToolDetails,
+	createCodemodeDescription,
 	createCodemodeTool,
 } from "../../src/extensions/codemode/tool.ts";
 import { createTestExtensionsResult, createTestResourceLoader } from "../utilities.ts";
@@ -876,6 +878,11 @@ describe("codemode options and store", () => {
 		expect((await run(harness, 'store("count", 5);\nthrow new Error("boom");')).isError).toBe(true);
 		expect((await run(harness, 'return load("count") ?? "missing";')).isError).toBe(false);
 		expect(storeEntries(harness)).toEqual([]);
+	});
+
+	// #721: keep the store docs in sync with the durable harness.
+	it("includes the sandbox’s shared store documentation", () => {
+		expect(createCodemodeDescription([])).toContain(`- ${CODEMODE_STORE_DESCRIPTION}`);
 	});
 
 	it("runs without a session, starting from an empty store", async () => {
