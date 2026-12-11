@@ -855,7 +855,7 @@ export class IndexedDbStorage implements Storage {
 		this.assertOpen();
 		this.activeOperations++;
 		try {
-			const transaction = this.database.transaction(stores, mode);
+			const transaction = this.database.transaction(typeof stores === "string" ? stores : [...stores], mode);
 			const done = transactionResult(transaction);
 			try {
 				const value = await operation(transaction);
