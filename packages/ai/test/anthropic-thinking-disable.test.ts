@@ -3,6 +3,7 @@ import { getModel, streamSimple } from "../src/compat.ts";
 import type { Context, Model, SimpleStreamOptions } from "../src/types.ts";
 
 interface AnthropicThinkingPayload {
+	messages: Array<{ role: string; output_config?: { effort?: string } }>;
 	thinking?: { type: string; budget_tokens?: number; display?: string };
 	output_config?: { effort?: string };
 }
@@ -136,6 +137,50 @@ describe("Anthropic thinking disable payload", () => {
 
 		expect(payload.thinking).toBeUndefined();
 		expect(payload.output_config).toBeUndefined();
+	});
+
+	// leo-labs-ai/my-pi#2148: compaction calls streamSimple without a reasoning level.
+	it.each([
+		["clawrouter", "claude-sonnet-5-5-200k", undefined],
+		["clawrouter", "claude-sonnet-5-5-200k", { off: null }],
+		["clawrouter", "claude-sonnet-5-5", { off: null }],
+		["anthropic", "claude-sonnet-5-5", { off: null }],
+	] as const)("uses between_tools for %s/%s without reasoning (map %j)", async (provider, id, thinkingLevelMap) => {
+		const payload = await capturePayload({
+			...getModel("anthropic", "claude-sonnet-5-5"),
+			provider,
+			id,
+			thinkingLevelMap,
+		});
+
+		expect(payload.thinking).toEqual({ type: "between_tools" });
+		expect(payload.output_config).toBeUndefined();
+		expect(payload.messages.some((message) => message.output_config !== undefined)).toBe(false);
+	});
+
+	it("preserves adaptive thinking for Sonnet 5.5 when reasoning is enabled", async () => {
+		const payload = await capturePayload(
+			{ ...getModel("anthropic", "claude-sonnet-5-5"), provider: "clawrouter", id: "claude-sonnet-5-5-200k" },
+			{ reasoning: "high" },
+		);
+
+		expect(payload.thinking).toMatchObject({
+			type: "adaptive",
+			block_binding: { prefix_mismatch_behavior: "drop_block" },
+		});
+	});
+
+	it("keeps Haiku 5.5 on disabled thinking", async () => {
+		const payload = await capturePayload(getModel("anthropic", "claude-haiku-5-5"));
+		expect(payload.thinking).toEqual({ type: "disabled" });
+	});
+
+	it("preserves ClawCredits managed thinking when off is unsupported", async () => {
+		const payload = await capturePayload({ ...getModel("anthropic", "claude-sonnet-5-5"), provider: "clawcredits" });
+		expect(payload.thinking).toMatchObject({
+			type: "adaptive",
+			block_binding: { prefix_mismatch_behavior: "drop_block" },
+		});
 	});
 
 	it("uses adaptive thinking for Claude Opus 4.8 when reasoning is enabled", async () => {
