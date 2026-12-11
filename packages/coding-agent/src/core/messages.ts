@@ -6,7 +6,7 @@
  */
 
 import type { AgentMessage } from "@leo-labs-ai/pi-agent-core";
-import type { ImageContent, Message, TextContent } from "@leo-labs-ai/pi-ai";
+import type { ImageContent, Message, TextContent, Usage } from "@leo-labs-ai/pi-ai";
 
 export const COMPACTION_SUMMARY_PREFIX = `The conversation history before this point was compacted into the following summary:
 
@@ -50,6 +50,8 @@ export interface CustomMessage<T = unknown> {
 	display: boolean;
 	/** Whether this message is included in the provider-facing context. Defaults to true. */
 	modelVisible?: boolean;
+	/** Optional billed usage of work reported by this message (not sent to the provider). */
+	usage?: Usage;
 	details?: T;
 	timestamp: number;
 }
@@ -129,6 +131,7 @@ export function createCustomMessage(
 	details: unknown | undefined,
 	timestamp: string,
 	modelVisible?: boolean,
+	usage?: Usage,
 ): CustomMessage {
 	const message: CustomMessage = {
 		role: "custom",
@@ -139,6 +142,7 @@ export function createCustomMessage(
 		timestamp: new Date(timestamp).getTime(),
 	};
 	if (modelVisible !== undefined) message.modelVisible = modelVisible;
+	if (usage !== undefined) message.usage = usage;
 	return message;
 }
 

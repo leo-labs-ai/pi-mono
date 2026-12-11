@@ -17,6 +17,7 @@ import {
 	CODEMODE_ASYNC_RESULT_CUSTOM_TYPE,
 	CODEMODE_RPC_LIST_CHANNEL,
 	CODEMODE_RPC_STOP_CHANNEL,
+	CodemodeAsyncJobManager,
 	DEFAULT_ASYNC_MAX_CONCURRENT,
 	HARD_ASYNC_MAX_CONCURRENT,
 	parseCodemodeAsyncOptions,
@@ -388,6 +389,66 @@ describe("AgentSession experimental async codemode", () => {
 		);
 		expect(listed.success).toBe(true);
 		expect(listed.data.active).toHaveLength(0);
+	});
+
+	it("delivers one cancellation per job after an operator stops all jobs via RPC (#725)", async () => {
+		const bothStarted = Promise.withResolvers<void>();
+		const gate = new Promise<string>(() => {});
+		let started = 0;
+		const { harness, events } = await setup({
+			settings: { codemode: { async: true } },
+			delayToolGate: () => {
+				if (++started === 2) bothStarted.resolve();
+				return gate;
+			},
+		});
+		harness.setResponses([
+			fauxAssistantMessage(
+				["first", "second"].map((tag) =>
+					fauxToolCall("codemode", {
+						code: `// @options: {"async": true}\nreturn await tools.slow_work({ tag: "${tag}" });`,
+					}),
+				),
+			),
+			fauxAssistantMessage("started both jobs"),
+		]);
+		await harness.session.prompt("start both jobs");
+		await bothStarted.promise;
+		const jobIds = harness.session.messages
+			.filter((msg) => msg.role === "toolResult" && msg.toolName === "codemode")
+			.map((msg) => extractJobId(getMessageText(msg)));
+		expect(new Set(jobIds).size).toBe(2);
+		harness.setResponses([fauxAssistantMessage("noted"), fauxAssistantMessage("noted")]);
+
+		expect(await rpcCall(events, CODEMODE_RPC_STOP_CHANNEL, { id: "all" })).toEqual({
+			success: true,
+			data: { cancelled: 2 },
+		});
+		await vi.waitFor(() => {
+			const cancellations = harness.session.messages.filter(
+				(msg) => msg.role === "custom" && msg.customType === CODEMODE_ASYNC_RESULT_CUSTOM_TYPE,
+			);
+			expect(cancellations).toHaveLength(2);
+			for (const id of jobIds) {
+				expect(cancellations.filter((msg) => getMessageText(msg).includes(`job ${id} cancelled`))).toHaveLength(1);
+			}
+			expect(harness.session.isStreaming).toBe(false);
+		});
+	});
+
+	it("does not deliver a job that settles after shutdown begins (#725)", async () => {
+		const deliverCompletion = vi.fn();
+		const manager = new CodemodeAsyncJobManager({ deliverCompletion });
+		const started = manager.startJob({ toolCallId: "old-session", timeoutMs: 30_000, maxConcurrent: 1 });
+		if (!started.ok) throw new Error(started.error);
+
+		const shutdown = manager.shutdown("Session ended");
+		expect(started.job.controller.signal.aborted).toBe(true);
+		await manager.finishDetached({ job: started.job, state: "completed", outputText: "late result" });
+		await shutdown;
+
+		expect(manager.activeCount).toBe(0);
+		expect(deliverCompletion).not.toHaveBeenCalled();
 	});
 
 	it("env kill-switch PI_EXPERIMENTAL_ASYNC_CODEMODE=0 overrides settings", () => {

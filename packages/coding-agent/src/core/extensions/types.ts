@@ -397,6 +397,8 @@ export interface ExecuteToolOptions {
 	 * Validation, `tool_call`, `tool_result`, and permission hooks still run.
 	 */
 	detached?: boolean;
+	/** Report usage from a detached root call and its descendants instead of a foreground recorder. */
+	onUsage?: (usage: Usage) => void;
 }
 
 /**
@@ -468,7 +470,7 @@ export interface ExtensionCommandContext extends ExtensionContext {
  */
 export interface ReplacedSessionContext extends ExtensionCommandContext {
 	sendMessage<T = unknown>(
-		message: Pick<CustomMessage<T>, "customType" | "content" | "display" | "details" | "modelVisible">,
+		message: Pick<CustomMessage<T>, "customType" | "content" | "display" | "details" | "modelVisible" | "usage">,
 		options?: { triggerTurn?: boolean; deliverAs?: "steer" | "followUp" | "nextTurn" },
 	): Promise<void>;
 
@@ -1794,7 +1796,7 @@ export interface ExtensionAPI {
 
 	/** Send a custom message to the session. */
 	sendMessage<T = unknown>(
-		message: Pick<CustomMessage<T>, "customType" | "content" | "display" | "details" | "modelVisible">,
+		message: Pick<CustomMessage<T>, "customType" | "content" | "display" | "details" | "modelVisible" | "usage">,
 		options?: { triggerTurn?: boolean; deliverAs?: "steer" | "followUp" | "nextTurn" },
 	): void;
 
@@ -2166,7 +2168,7 @@ export interface ExtensionShortcut {
 type HandlerFn = (...args: unknown[]) => Promise<unknown>;
 
 export type SendMessageHandler = <T = unknown>(
-	message: Pick<CustomMessage<T>, "customType" | "content" | "display" | "details" | "modelVisible">,
+	message: Pick<CustomMessage<T>, "customType" | "content" | "display" | "details" | "modelVisible" | "usage">,
 	options?: { triggerTurn?: boolean; deliverAs?: "steer" | "followUp" | "nextTurn" },
 ) => void;
 

@@ -12,7 +12,7 @@
  *   `triggerTurn: true`), never as a duplicate `toolResult` in cached history.
  */
 
-import type { ImageContent, TextContent } from "@leo-labs-ai/pi-ai";
+import type { ImageContent, TextContent, Usage } from "@leo-labs-ai/pi-ai";
 import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.ts";
 import type { CodemodeSettings } from "../../core/settings-manager.ts";
 import { writeOutputFile } from "../../utils/output-files.ts";
@@ -185,7 +185,7 @@ export function parseCodemodeAsyncOptions(source: string, config: CodemodeAsyncC
 	if (!config.enabled) {
 		if (hasAsyncKeys) {
 			throw new Error(
-				`Async codemode is disabled (experimental, default off). Enable with ${ASYNC_CODEMODE_ENV}=1, settings.codemode.async=true, or /codemode-async on.`,
+				`Async codemode is disabled (experimental, default off). Enable with ${ASYNC_CODEMODE_ENV}=1 or settings.codemode.async=true.`,
 			);
 		}
 		return { detach: { kind: "blocking" }, label: undefined, timeoutMs: undefined, hostSource: source };
@@ -294,6 +294,7 @@ export interface CodemodeAsyncDeliveryMessage {
 	readonly customType: typeof CODEMODE_ASYNC_RESULT_CUSTOM_TYPE;
 	readonly content: string | (TextContent | ImageContent)[];
 	readonly display: boolean;
+	readonly usage?: Usage;
 	readonly details: {
 		readonly jobId: string;
 		readonly toolCallId: string;
@@ -404,7 +405,7 @@ export class CodemodeAsyncJobManager {
 		if (this.active.size >= options.maxConcurrent) {
 			return {
 				ok: false,
-				error: `Async codemode capacity reached (${options.maxConcurrent} concurrent detached job(s) running). Wait for one to finish or stop it with TaskStop / /codemode-cancel.`,
+				error: `Async codemode capacity reached (${options.maxConcurrent} concurrent detached job(s) running). Wait for a job to finish, or cancel one through the async codemode stop RPC.`,
 			};
 		}
 		const id = nextCodemodeAsyncJobId();
@@ -462,9 +463,14 @@ export class CodemodeAsyncJobManager {
 		return true;
 	}
 
-	/** Cancel all active jobs when the session runtime shuts down or an operator requests it. */
-	async cancelAll(reason = "Session ended"): Promise<number> {
+	/** Invalidate work from this session before aborting it, so late settlement cannot deliver. */
+	async shutdown(reason: string): Promise<void> {
 		this.epoch += 1;
+		await this.cancelAll(reason);
+	}
+
+	/** Cancel active jobs without invalidating their completion notices. */
+	async cancelAll(reason: string): Promise<number> {
 		const jobs = [...this.active.values()];
 		for (const job of jobs) {
 			job.cancelReason = reason;
@@ -493,9 +499,9 @@ export class CodemodeAsyncJobManager {
 		outputText: string;
 		error?: string;
 		storeWarning?: string;
-		suppressDelivery?: boolean;
+		usage?: Usage;
 	}): Promise<void> {
-		const { job, state, outputText, error, storeWarning, suppressDelivery } = options;
+		const { job, state, outputText, error, storeWarning, usage } = options;
 		if (job.delivered) return;
 		job.delivered = true;
 		job.state = state;
@@ -519,8 +525,7 @@ export class CodemodeAsyncJobManager {
 		this.recordHistory(this.toSnapshot(job));
 		this.publishFooterActivity();
 
-		const sessionStillMatches = job.epoch === this.epoch;
-		if (!suppressDelivery && sessionStillMatches) {
+		if (job.epoch === this.epoch) {
 			const notice = formatCodemodeAsyncCompletion({
 				jobId: job.id,
 				toolCallId: job.toolCallId,
@@ -535,6 +540,7 @@ export class CodemodeAsyncJobManager {
 					customType: CODEMODE_ASYNC_RESULT_CUSTOM_TYPE,
 					content: notice,
 					display: true,
+					...(usage ? { usage } : {}),
 					details: {
 						jobId: job.id,
 						toolCallId: job.toolCallId,
@@ -600,7 +606,7 @@ export function formatCodemodeAsyncAccepted(options: {
 		`tool_call_id: ${options.toolCallId}`,
 		`status: running${labelPart}`,
 		`timeout_s: ${timeoutSec}`,
-		"Completion will be delivered once as a follow-up message when it finishes; you may answer the user or continue other work now. Stop it with TaskStop or /codemode-cancel.",
+		"Completion will be delivered once as a follow-up message when it finishes; you may answer the user or continue other work now.",
 	].join("\n");
 }
 

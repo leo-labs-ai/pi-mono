@@ -526,15 +526,15 @@ async function runCodemodeInSandbox(options: {
 	const { toolCallId, source, signal, onUpdate, ctx, toolOptions, detached, startedAt } = options;
 	const { code, options: sourceOptions } = parseCodemodeSource(source);
 	const calls: CodemodeNestedCall[] = [];
-	// Usage of the script's `models.*` calls. Nested tool calls report theirs through the session.
-	let modelUsage: Usage | undefined;
+	// Foreground tools are counted by the session's recorder. Detached tool usage travels with the result.
+	let usage: Usage | undefined;
 	// Images returned by `models.generateImages()`, to notice a script that never shows them.
 	let generatedImages = 0;
 	const addGeneratedImages = (count: number) => {
 		generatedImages += count;
 	};
-	const addModelUsage = (usage: Usage) => {
-		modelUsage = modelUsage ? combineUsage(modelUsage, usage) : usage;
+	const addUsage = (reported: Usage) => {
+		usage = usage ? combineUsage(usage, reported) : reported;
 	};
 
 	const snapshot = (): CodemodeToolDetails => ({ calls: calls.map((call) => ({ ...call })) });
@@ -571,7 +571,11 @@ async function runCodemodeInSandbox(options: {
 			const callStartedAt = performance.now();
 			// Only tools from ctx.tools are callable, so ctx is set here.
 			if (!ctx) throw new Error("Tool calls need a session");
-			const outcome = await ctx.executeTool(tool.name, args, { signal: callSignal, detached });
+			const outcome = await ctx.executeTool(tool.name, args, {
+				signal: callSignal,
+				detached,
+				...(detached ? { onUsage: addUsage } : {}),
+			});
 			record.id = outcome.toolCall.id;
 			record.durationMs = performance.now() - callStartedAt;
 			if (outcome.isError) {
@@ -623,7 +627,7 @@ async function runCodemodeInSandbox(options: {
 				shellQuoteGlobal,
 				...createDiscoveryGlobals(discoverableTools, samples, toolOptions),
 				...(toolOptions.models && ctx
-					? createModelGlobals(ctx.modelRegistry, toolCallId, calls, publish, addModelUsage, addGeneratedImages)
+					? createModelGlobals(ctx.modelRegistry, toolCallId, calls, publish, addUsage, addGeneratedImages)
 					: []),
 			],
 			timeoutMs: Math.max(1, Math.round(deadline - waitedMs)),
@@ -693,7 +697,7 @@ async function runCodemodeInSandbox(options: {
 		toolResult: {
 			content,
 			details,
-			...(modelUsage ? { usage: modelUsage } : {}),
+			...(usage ? { usage } : {}),
 			...(result.ok ? {} : { isError: true }),
 		},
 		ok: result.ok,
@@ -822,7 +826,7 @@ export async function executeCodemode(
 				: outcome.outputText,
 			...(outcome.ok ? {} : { error: job.cancelReason ?? outcome.state }),
 			...(storeWarning ? { storeWarning } : {}),
-			suppressDelivery: cancelledByShutdown,
+			usage: outcome.toolResult.usage,
 		});
 	})();
 

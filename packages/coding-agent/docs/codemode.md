@@ -230,7 +230,9 @@ for (const block of result.output) {
 
 Async scripts are off by default. Opt in with `settings.codemode.async: true` or `PI_EXPERIMENTAL_ASYNC_CODEMODE=1`, then use a first-line `// @options: {"async": true}` to detach immediately or `// @options: {"detach_after_ms": 5000}` to return the result inline if it finishes before the deadline. If you explicitly configure `settings.codemode.asyncDetachAfterMs`, it supplies the detach deadline for scripts without their own async choice.
 
-Timed scripts use background tool rules from the start, even when they return inline. Interactive tools such as `ask_user_question` are rejected before execution, and nested calls do not emit live foreground rows or get recorded as foreground tool calls with their usage. The async result still has the script's output. Use `// @options: {"async": false}` to run in the foreground when you need interactive tools or foreground nested-call recording.
+Timed scripts use background tool rules from the start, even when they return inline. Interactive tools such as `ask_user_question` are rejected before execution, and nested calls do not emit live foreground rows or get counted as foreground calls. Model and nested-tool usage count toward the session totals on the inline result or the detached completion notice. Use `// @options: {"async": false}` to run in the foreground when you need interactive tools or foreground nested-call recording.
+
+The core publishes `codemode:rpc:stop` for extensions. The separate `my-pi` companion provides `/codemode-async`, `/codemode-jobs`, `/codemode-cancel`, and `TaskStop` integration; those controls are not built into this runtime.
 
 ## Limits
 

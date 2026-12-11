@@ -215,7 +215,7 @@ describe("NestedToolCallRunner", () => {
 		expect(log).toEqual(["foreground", "detached"]);
 	});
 
-	it("inherits a detached parent's queue slot and emits no foreground events", async () => {
+	it("preserves a live detached parent's queue slot across turn cleanup (#725)", async () => {
 		const entered = Promise.withResolvers<void>();
 		const enterChild = Promise.withResolvers<void>();
 		const log: string[] = [];
@@ -240,8 +240,14 @@ describe("NestedToolCallRunner", () => {
 				return (await runner.execute(id, "leaf", {})).result;
 			},
 		});
+		await runner.execute("foreground", "leaf", {});
+		log.length = 0;
+		events.length = 0;
+
 		const detached = runner.execute("job", "parent", {}, { detached: true });
 		await entered.promise;
+		runner.clear(); // The foreground agent_end can arrive while this job still holds the lock.
+		expect(runner.takeRecord("foreground")).toBeUndefined();
 		const other = runner.execute("other", "leaf", {}, { detached: true });
 		enterChild.resolve();
 		await Promise.all([detached, other]);

@@ -110,6 +110,8 @@ export interface NestedToolCallOptions {
 	 * sequential locks, without foreground turn events or recording. Descendants inherit detachment.
 	 */
 	detached?: boolean;
+	/** Usage reported by a detached call and its descendants, which have no foreground recorder. */
+	onUsage?: (usage: Usage) => void;
 }
 
 /** `tool_execution_*` events of nested calls. */
@@ -148,9 +150,9 @@ export interface NestedToolCallHost {
 	emit(event: NestedToolExecutionEvent): Promise<void>;
 }
 
-/** Foreground calls below one model-issued call share its recorder; detached calls only carry queue ownership. */
+/** Foreground calls share a recorder; detached calls carry queue ownership and a usage sink. */
 type CallScope = { holdsQueue: boolean } & (
-	| { detached: true }
+	| { detached: true; onUsage?: (usage: Usage) => void }
 	| { detached: false; recorder: NestedCallRecorder; nextId: number }
 );
 
@@ -205,13 +207,17 @@ export class NestedToolCallRunner {
 						isError: true,
 					};
 				}
+				const onUsage = scope?.detached ? scope.onUsage : options.onUsage;
 				this.scopes.set(toolCall.id, {
 					detached: true,
 					holdsQueue: holdsQueue || lock !== undefined,
+					onUsage,
 				});
-				return await this.host.runToolCall(toolCall, callerId, options.signal, async (partialResult) => {
+				const outcome = await this.host.runToolCall(toolCall, callerId, options.signal, async (partialResult) => {
 					options.onUpdate?.(partialResult);
 				});
+				if (outcome.result.usage) onUsage?.(outcome.result.usage);
+				return outcome;
 			} finally {
 				this.scopes.delete(toolCall.id);
 				lock?.release();
@@ -285,8 +291,11 @@ export class NestedToolCallRunner {
 		return { calls: scope.recorder.snapshot(), usage: scope.recorder.totalUsage };
 	}
 
+	/** Clear the foreground turn's scopes. Live detached calls release theirs in finally. */
 	clear(): void {
-		this.scopes.clear();
+		for (const [id, scope] of this.scopes) {
+			if (!scope.detached) this.scopes.delete(id);
+		}
 	}
 
 	private reserveExclusive(name: string): { ready: Promise<void>; release: () => void } | undefined {

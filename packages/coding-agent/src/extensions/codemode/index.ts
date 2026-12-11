@@ -83,7 +83,7 @@ export function createCodemodeExtension(options: CodemodeExtensionOptions = {}):
 				registerSessionResourceCleanup((id) => {
 					if (id !== undefined && id !== sessionId) return;
 					dispose();
-					void asyncManager.cancelAll("Session disposed");
+					void asyncManager.shutdown("Session disposed");
 				}),
 			);
 		});
@@ -161,7 +161,7 @@ export function createCodemodeExtension(options: CodemodeExtensionOptions = {}):
 			inTurn = false;
 		});
 		pi.on("session_shutdown", async (event) => {
-			await asyncManager.cancelAll(`Session shutdown (${event.reason})`);
+			await asyncManager.shutdown(`Session shutdown (${event.reason})`);
 			dispose();
 		});
 
