@@ -41,6 +41,12 @@ collectPackageJsonFiles(".");
 
 for (const file of packageJsonFiles.sort()) {
 	const packageJson = JSON.parse(readFileSync(file, "utf8"));
+	const devDependencies = packageJson.devDependencies ?? {};
+	for (const name of Object.keys(packageJson.dependencies ?? {})) {
+		if (Object.hasOwn(devDependencies, name)) {
+			failures.push(`${file}: ${packageJson.name ?? "unnamed package"}: ${name} is declared in both dependencies and devDependencies`);
+		}
+	}
 
 	for (const section of dependencySections) {
 		const dependencies = packageJson[section];
@@ -55,7 +61,7 @@ for (const file of packageJsonFiles.sort()) {
 }
 
 if (failures.length > 0) {
-	console.error("Direct registry dependencies must use exact versions:");
+	console.error("Invalid direct dependency declarations:");
 	for (const failure of failures) console.error(`  ${failure}`);
 	process.exit(1);
 }

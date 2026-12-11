@@ -1,17 +1,21 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 const script = fileURLToPath(new URL("./check-pinned-deps.mjs", import.meta.url));
 
-async function check(t, manifest) {
+async function check(t, manifest, workspaceManifests = {}) {
 	const root = await mkdtemp(join(tmpdir(), "pi-pinned-deps-"));
 	t.after(() => rm(root, { recursive: true, force: true }));
-	await writeFile(join(root, "package.json"), JSON.stringify(manifest));
+	for (const [path, contents] of Object.entries({ "package.json": manifest, ...workspaceManifests })) {
+		const file = join(root, path);
+		await mkdir(dirname(file), { recursive: true });
+		await writeFile(file, JSON.stringify(contents));
+	}
 	return spawnSync(process.execPath, [script], { cwd: root, encoding: "utf8" });
 }
 
@@ -52,6 +56,26 @@ test("accepts exact internal and external versions, exact registry aliases, and 
 		optionalDependencies: { "@leo-labs-ai/pi-tui": "1.2.0-rc.1" },
 	});
 	assert.equal(result.status, 0, result.stderr);
+});
+
+// #696: npm can drop a duplicated runtime dependency from production installs.
+test("rejects dependencies also listed as dev dependencies in any workspace package", async (t) => {
+	const result = await check(t, { private: true, workspaces: ["packages/*", "apps/*"] }, {
+		"packages/library/package.json": {
+			name: "library",
+			dependencies: { "@scope/runtime": "1.0.0" },
+			devDependencies: { "@scope/runtime": "1.0.0" },
+		},
+		"apps/internal/package.json": {
+			name: "internal",
+			private: true,
+			dependencies: { runtime: "1.0.0" },
+			devDependencies: { runtime: "2.0.0" },
+		},
+	});
+	assert.equal(result.status, 1, result.stderr);
+	assert.ok(result.stderr.includes("library: @scope/runtime is declared in both dependencies and devDependencies"), result.stderr);
+	assert.ok(result.stderr.includes("internal: runtime is declared in both dependencies and devDependencies"), result.stderr);
 });
 
 test("rejects registry alias ranges", async (t) => {
