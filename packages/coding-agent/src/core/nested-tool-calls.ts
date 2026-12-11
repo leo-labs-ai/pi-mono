@@ -192,7 +192,9 @@ export class NestedToolCallRunner {
 				name,
 				arguments: (args ?? {}) as AgentToolCall["arguments"],
 			};
-			const lock = scope?.holdsQueue ? undefined : this.reserveExclusive(name);
+			// A new detached root can outlive its foreground caller; it needs its own queue slot.
+			const holdsQueue = scope?.detached === true && scope.holdsQueue;
+			const lock = holdsQueue ? undefined : this.reserveExclusive(name);
 			if (lock) await lock.ready;
 			try {
 				// Do not enter tool hooks if the detached job was cancelled while queued.
@@ -205,7 +207,7 @@ export class NestedToolCallRunner {
 				}
 				this.scopes.set(toolCall.id, {
 					detached: true,
-					holdsQueue: scope?.holdsQueue === true || lock !== undefined,
+					holdsQueue: holdsQueue || lock !== undefined,
 				});
 				return await this.host.runToolCall(toolCall, callerId, options.signal, async (partialResult) => {
 					options.onUpdate?.(partialResult);

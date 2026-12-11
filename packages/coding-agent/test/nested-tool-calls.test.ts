@@ -186,6 +186,35 @@ describe("NestedToolCallRunner", () => {
 		expect(maxActive).toEqual({ sequential: 1, parallel: 3 });
 	});
 
+	it("reserves a fresh queue slot when a foreground tool starts a detached call", async () => {
+		const log: string[] = [];
+		const leaf: AgentTool = {
+			name: "leaf",
+			label: "Leaf",
+			description: "Leaf",
+			parameters: Type.Object({}),
+			async execute() {
+				log.push("detached");
+				return { content: [], details: {} };
+			},
+		};
+		const tools = [leaf];
+		const { runner } = createRunner(tools, { sequential: true });
+		let detached: ReturnType<typeof runner.execute> | undefined;
+		tools.push({
+			...leaf,
+			name: "parent",
+			async execute(id) {
+				detached = runner.execute(id, "leaf", {}, { detached: true });
+				log.push("foreground");
+				return { content: [], details: {} };
+			},
+		});
+		await runner.execute("call", "parent", {});
+		await detached;
+		expect(log).toEqual(["foreground", "detached"]);
+	});
+
 	it("inherits a detached parent's queue slot and emits no foreground events", async () => {
 		const entered = Promise.withResolvers<void>();
 		const enterChild = Promise.withResolvers<void>();
