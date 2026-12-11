@@ -60,6 +60,17 @@ impl Output {
         }
     }
 
+    #[cfg(all(test, unix))]
+    pub fn wait_for_test_bulk(&self, bytes: usize) -> bool {
+        let (queues, _) = self
+            .queued
+            .wait_timeout_while(self.queues.lock().unwrap(), Duration::from_secs(5), |q| {
+                q.bulk_bytes < bytes
+            })
+            .unwrap();
+        queues.bulk_bytes >= bytes
+    }
+
     pub fn close(&self) {
         let mut queues = self.queues.lock().unwrap();
         queues.closed = true;

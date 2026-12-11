@@ -1648,7 +1648,7 @@ pi.sendMessage({
 - `triggerTurn: true` - If agent is idle, trigger an LLM response immediately. Only applies to `"steer"` and `"followUp"` modes (ignored for `"nextTurn"`). Without it, an idle session stores the message without starting a turn.
 - `triggerTurn: false` while streaming - The message is not steered or queued as a follow-up; it is appended after the current turn ends.
 
-Set `modelVisible: false` on the message to store and render it while keeping its content out of model context.
+Set `modelVisible: false` on the message to store and render it while keeping its content out of model context. Optional `usage` records billed work reported by the message in session totals, without sending that metadata to the model.
 
 ### pi.sendUserMessage(content, options?)
 
@@ -2792,6 +2792,8 @@ A tool that reaches other tools declares which ones a call may reach with `reach
 ### Calling Other Tools
 
 A tool can run other tools with `ctx.executeTool(name, args, { signal, onUpdate })`. `ctx.tools` lists the tools it can call. The call never rejects for tool failures: unknown tools, validation errors, blocked calls, and thrown errors come back as results with `isError: true`.
+
+`detached: true` suppresses foreground events and recording for the call and its descendants. A detached root can pass `onUsage` to collect the usage reported by those calls instead.
 
 Nested calls go through argument validation and the `tool_call` and `tool_result` handlers like model-issued calls, and emit `tool_execution_start`, `tool_execution_update`, and `tool_execution_end`. All of these events carry `parentToolCallId`, and their `toolCallId` is assigned by Pi as `<parent id>/<n>`. These IDs do not appear as tool calls or tool results in the transcript.
 

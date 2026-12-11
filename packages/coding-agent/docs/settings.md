@@ -42,6 +42,10 @@ See [Choose a Model](models.md) for model selection and thinking controls.
 | `defaultTools` | `string[]` | `read`, `bash`, `edit`, `write` | Tools enabled at startup. Plain names replace the defaults; `+name` adds a tool and `-name` removes one. An empty array disables all built-in tools but not extension or SDK tools. |
 | `codemode.mode` | `"on"` \| `"only"` | `"on"` | How the `codemode` tool presents tools while it is active. `on`: declared tools get a note on calling them from scripts appended to their description, and `codemode` lists only tools that are not declared. `only`: `codemode` lists every tool scripts can call, and active built-in and extension tools are hidden from the model, so it reaches them through `codemode`. |
 | `codemode.inlineBudget` | number | `3000` | Estimated tokens (characters / 4) the `codemode` tool's description may spend on tool declarations. Tools that do not fit are left out and found with `searchTools()`. `0` lists only namespaces. |
+| `codemode.async` | boolean | `false` | Enable [experimental async scripts](codemode.md#experimental-async-scripts). |
+| `codemode.asyncDetachAfterMs` | integer | unset | Default detach delay for async-enabled sessions when the script does not specify one. `0` detaches immediately; unset keeps unmarked scripts blocking. |
+| `codemode.asyncMaxConcurrent` | integer | `4` | Active async script limit per session, clamped to `1`–`16`. |
+| `codemode.asyncMaxTimeoutMs` | integer | `7200000` | Default and ceiling for async script timeouts in milliseconds, capped at two hours. |
 
 Available built-in tools are `read`, `bash`, `powershell`, `edit`, `write`, `grep`, `find`, and `ls`. `defaultTools` can also name `codemode` and `tool_search`, which built-in extensions register inactive, and other extension tools registered inactive.
 

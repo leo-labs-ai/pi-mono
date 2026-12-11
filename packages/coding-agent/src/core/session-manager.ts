@@ -167,6 +167,7 @@ export interface CustomMessageEntry<T = unknown> extends SessionEntryBase {
 	display: boolean;
 	/** If false, retain/render the entry but omit it from provider context. */
 	modelVisible?: boolean;
+	usage?: Usage;
 }
 
 /** Content that an append-only context edit may replace without changing message metadata. */
@@ -464,6 +465,7 @@ export function sessionEntryToContextMessages(entry: SessionEntry): AgentMessage
 				entry.details,
 				entry.timestamp,
 				entry.modelVisible,
+				entry.usage,
 			),
 		];
 	}
@@ -1417,6 +1419,7 @@ export class SessionManager {
 	 * @param display Whether to show in TUI (true = styled display, false = hidden)
 	 * @param details Optional extension-specific metadata (not sent to LLM)
 	 * @param modelVisible Whether to include the content in provider context (default true)
+	 * @param usage Billed usage reported by this message (not sent to the provider)
 	 * @returns Entry id
 	 */
 	appendCustomMessageEntry<T = unknown>(
@@ -1425,6 +1428,7 @@ export class SessionManager {
 		display: boolean,
 		details?: T,
 		modelVisible?: boolean,
+		usage?: Usage,
 	): string {
 		const entry: CustomMessageEntry<T> = {
 			type: "custom_message",
@@ -1437,6 +1441,7 @@ export class SessionManager {
 			timestamp: new Date().toISOString(),
 		};
 		if (modelVisible !== undefined) entry.modelVisible = modelVisible;
+		if (usage !== undefined) entry.usage = usage;
 		this._appendEntry(entry);
 		return entry.id;
 	}

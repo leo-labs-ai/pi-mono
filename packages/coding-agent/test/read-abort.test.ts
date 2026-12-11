@@ -2,14 +2,13 @@ import type * as fsPromises from "fs/promises";
 import { mkdtemp, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
-import { setImmediate } from "timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createReadToolDefinition } from "../src/core/tools/read.ts";
 
 const hooks = vi.hoisted(() => ({
 	controller: undefined as AbortController | undefined,
 	phase: "" as "" | "open" | "stat" | "stream",
-	closed: false,
+	onClose: undefined as (() => void) | undefined,
 }));
 
 vi.mock("../src/utils/mime.ts", () => ({ detectSupportedImageMimeTypeFromFile: async () => undefined }));
@@ -23,6 +22,7 @@ vi.mock("fs/promises", async (importOriginal) => {
 			const stat = handle.stat.bind(handle);
 			const close = handle.close.bind(handle);
 			const createReadStream = handle.createReadStream.bind(handle);
+			const onClose = hooks.onClose;
 			vi.spyOn(handle, "stat").mockImplementation(async (...statArgs) => {
 				const result = await stat(...statArgs);
 				if (hooks.phase === "stat") hooks.controller?.abort();
@@ -30,7 +30,7 @@ vi.mock("fs/promises", async (importOriginal) => {
 			});
 			handle.close = async () => {
 				await close();
-				hooks.closed = true;
+				onClose?.();
 			};
 			handle.createReadStream = (...streamArgs) => {
 				const stream = createReadStream(...streamArgs);
@@ -48,6 +48,7 @@ describe("local read cancellation", () => {
 	afterEach(async () => {
 		hooks.controller = undefined;
 		hooks.phase = "";
+		hooks.onClose = undefined;
 		if (directory) await rm(directory, { recursive: true, force: true });
 	});
 
@@ -57,15 +58,15 @@ describe("local read cancellation", () => {
 		await writeFile(path, "line\n".repeat(30_000));
 		hooks.controller = new AbortController();
 		hooks.phase = phase;
-		hooks.closed = false;
+		const closed = new Promise<void>((resolve) => {
+			hooks.onClose = resolve;
+		});
 		const tool = createReadToolDefinition(directory);
 		await expect(
 			tool.execute("read", { path }, hooks.controller.signal, undefined, undefined as never),
 		).rejects.toThrow("Operation aborted");
-		// Drain stream destruction and the detached execute task after its early abort rejection.
-		for (let turn = 0; turn < 100 && !hooks.closed; turn++) await setImmediate();
-		await setImmediate();
-		expect(hooks.closed).toBe(true);
+		// The abort rejection precedes async filesystem cleanup. Wait for close itself, not event-loop turns.
+		await closed;
 	});
 
 	it("propagates non-abort stream errors", async () => {

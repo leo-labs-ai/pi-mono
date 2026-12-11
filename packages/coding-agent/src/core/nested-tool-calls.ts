@@ -105,6 +105,13 @@ export interface NestedToolCallOptions {
 	signal?: AbortSignal;
 	/** Receives partial results of the nested tool, in addition to `tool_execution_update` events. */
 	onUpdate?: AgentToolUpdateCallback;
+	/**
+	 * Detached background call: still runs validation, permission/guard hooks, and
+	 * sequential locks, without foreground turn events or recording. Descendants inherit detachment.
+	 */
+	detached?: boolean;
+	/** Usage reported by a detached call and its descendants, which have no foreground recorder. */
+	onUsage?: (usage: Usage) => void;
 }
 
 /** `tool_execution_*` events of nested calls. */
@@ -143,13 +150,11 @@ export interface NestedToolCallHost {
 	emit(event: NestedToolExecutionEvent): Promise<void>;
 }
 
-/** Calls below one model-issued call share its recorder. */
-interface CallScope {
-	recorder: NestedCallRecorder;
-	nextId: number;
-	/** Set inside a call that holds the exclusive queue, so its own nested calls do not wait on it. */
-	holdsQueue: boolean;
-}
+/** Foreground calls share a recorder; detached calls carry queue ownership and a usage sink. */
+type CallScope = { holdsQueue: boolean } & (
+	| { detached: true; onUsage?: (usage: Usage) => void }
+	| { detached: false; recorder: NestedCallRecorder; nextId: number }
+);
 
 function textOf(result: AgentToolResult<unknown>): string {
 	return (result.content ?? [])
@@ -164,6 +169,8 @@ export class NestedToolCallRunner {
 	private readonly scopes = new Map<string, CallScope>();
 	/** Serializes nested calls that must not run concurrently. */
 	private queueTail: Promise<void> = Promise.resolve();
+	/** Monotonic counter for detached background nested call ids. */
+	private detachedNextId = 1;
 
 	constructor(host: NestedToolCallHost) {
 		this.host = host;
@@ -180,8 +187,44 @@ export class NestedToolCallRunner {
 		options: NestedToolCallOptions = {},
 	): Promise<AgentToolCallOutcome> {
 		let scope = this.scopes.get(callerId);
+		if (options.detached || scope?.detached) {
+			const toolCall: AgentToolCall = {
+				type: "toolCall",
+				id: `${callerId}/bg-${this.detachedNextId++}`,
+				name,
+				arguments: (args ?? {}) as AgentToolCall["arguments"],
+			};
+			// A new detached root can outlive its foreground caller; it needs its own queue slot.
+			const holdsQueue = scope?.detached === true && scope.holdsQueue;
+			const lock = holdsQueue ? undefined : this.reserveExclusive(name);
+			if (lock) await lock.ready;
+			try {
+				// Do not enter tool hooks if the detached job was cancelled while queued.
+				if (options.signal?.aborted) {
+					return {
+						toolCall,
+						result: { content: [{ type: "text", text: "Operation aborted" }], details: {} },
+						isError: true,
+					};
+				}
+				const onUsage = scope?.detached ? scope.onUsage : options.onUsage;
+				this.scopes.set(toolCall.id, {
+					detached: true,
+					holdsQueue: holdsQueue || lock !== undefined,
+					onUsage,
+				});
+				const outcome = await this.host.runToolCall(toolCall, callerId, options.signal, async (partialResult) => {
+					options.onUpdate?.(partialResult);
+				});
+				if (outcome.result.usage) onUsage?.(outcome.result.usage);
+				return outcome;
+			} finally {
+				this.scopes.delete(toolCall.id);
+				lock?.release();
+			}
+		}
 		if (!scope) {
-			scope = { recorder: new NestedCallRecorder(), nextId: 1, holdsQueue: false };
+			scope = { detached: false, recorder: new NestedCallRecorder(), nextId: 1, holdsQueue: false };
 			this.scopes.set(callerId, scope);
 		}
 		const toolCall: AgentToolCall = {
@@ -199,22 +242,13 @@ export class NestedToolCallRunner {
 			parentToolCallId: callerId,
 		});
 
-		const exclusive =
-			!scope.holdsQueue &&
-			(this.host.isSequential() ||
-				this.host.getTools().find((tool) => tool.name === name)?.executionMode === "sequential");
-		let release: (() => void) | undefined;
-		if (exclusive) {
-			const previous = this.queueTail;
-			this.queueTail = new Promise((resolve) => {
-				release = resolve;
-			});
-			await previous;
-		}
+		const lock = scope.holdsQueue ? undefined : this.reserveExclusive(name);
+		if (lock) await lock.ready;
 		this.scopes.set(toolCall.id, {
+			detached: false,
 			recorder: scope.recorder,
 			nextId: 1,
-			holdsQueue: scope.holdsQueue || exclusive,
+			holdsQueue: scope.holdsQueue || lock !== undefined,
 		});
 		let outcome: AgentToolCallOutcome;
 		try {
@@ -231,7 +265,7 @@ export class NestedToolCallRunner {
 			});
 		} finally {
 			this.scopes.delete(toolCall.id);
-			release?.();
+			lock?.release();
 		}
 
 		scope.recorder.finish(record, outcome.isError, textOf(outcome.result));
@@ -252,12 +286,28 @@ export class NestedToolCallRunner {
 	/** Remove and return the record of the nested calls a model-issued call made. */
 	takeRecord(toolCallId: string): NestedCallSummary | undefined {
 		const scope = this.scopes.get(toolCallId);
+		if (!scope || scope.detached) return undefined;
 		this.scopes.delete(toolCallId);
-		if (!scope) return undefined;
 		return { calls: scope.recorder.snapshot(), usage: scope.recorder.totalUsage };
 	}
 
+	/** Clear the foreground turn's scopes. Live detached calls release theirs in finally. */
 	clear(): void {
-		this.scopes.clear();
+		for (const [id, scope] of this.scopes) {
+			if (!scope.detached) this.scopes.delete(id);
+		}
+	}
+
+	private reserveExclusive(name: string): { ready: Promise<void>; release: () => void } | undefined {
+		if (
+			!this.host.isSequential() &&
+			this.host.getTools().find((tool) => tool.name === name)?.executionMode !== "sequential"
+		) {
+			return undefined;
+		}
+		const ready = this.queueTail;
+		const { promise, resolve: release } = Promise.withResolvers<void>();
+		this.queueTail = promise;
+		return { ready, release };
 	}
 }

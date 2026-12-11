@@ -185,6 +185,112 @@ describe("NestedToolCallRunner", () => {
 
 		expect(maxActive).toEqual({ sequential: 1, parallel: 3 });
 	});
+
+	it("reserves a fresh queue slot when a foreground tool starts a detached call", async () => {
+		const log: string[] = [];
+		const leaf: AgentTool = {
+			name: "leaf",
+			label: "Leaf",
+			description: "Leaf",
+			parameters: Type.Object({}),
+			async execute() {
+				log.push("detached");
+				return { content: [], details: {} };
+			},
+		};
+		const tools = [leaf];
+		const { runner } = createRunner(tools, { sequential: true });
+		let detached: ReturnType<typeof runner.execute> | undefined;
+		tools.push({
+			...leaf,
+			name: "parent",
+			async execute(id) {
+				detached = runner.execute(id, "leaf", {}, { detached: true });
+				log.push("foreground");
+				return { content: [], details: {} };
+			},
+		});
+		await runner.execute("call", "parent", {});
+		await detached;
+		expect(log).toEqual(["foreground", "detached"]);
+	});
+
+	it("preserves a live detached parent's queue slot across turn cleanup (#725)", async () => {
+		const entered = Promise.withResolvers<void>();
+		const enterChild = Promise.withResolvers<void>();
+		const log: string[] = [];
+		const leaf: AgentTool = {
+			name: "leaf",
+			label: "Leaf",
+			description: "Leaf",
+			parameters: Type.Object({}),
+			async execute(id) {
+				log.push(id);
+				return { content: [], details: {} };
+			},
+		};
+		const tools = [leaf];
+		const { runner, events } = createRunner(tools, { sequential: true });
+		tools.push({
+			...leaf,
+			name: "parent",
+			async execute(id) {
+				entered.resolve();
+				await enterChild.promise;
+				return (await runner.execute(id, "leaf", {})).result;
+			},
+		});
+		await runner.execute("foreground", "leaf", {});
+		log.length = 0;
+		events.length = 0;
+
+		const detached = runner.execute("job", "parent", {}, { detached: true });
+		await entered.promise;
+		runner.clear(); // The foreground agent_end can arrive while this job still holds the lock.
+		expect(runner.takeRecord("foreground")).toBeUndefined();
+		const other = runner.execute("other", "leaf", {}, { detached: true });
+		enterChild.resolve();
+		await Promise.all([detached, other]);
+		expect(log).toEqual(["job/bg-1/bg-3", "other/bg-2"]);
+		expect(events).toEqual([]);
+		expect(runner.takeRecord("job")).toBeUndefined();
+		expect(runner.takeRecord("job/bg-1")).toBeUndefined();
+	}, 2000);
+
+	it("skips an aborted detached call queued behind foreground work (#725)", async () => {
+		const started = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const calls: string[] = [];
+		const tool: AgentTool = {
+			name: "sequential",
+			label: "Sequential",
+			description: "Sequential",
+			parameters: Type.Object({}),
+			executionMode: "sequential",
+			async execute(id) {
+				calls.push(id);
+				if (id === "first/1") {
+					started.resolve();
+					await release.promise;
+				}
+				return { content: [], details: {} };
+			},
+		};
+		const { runner } = createRunner([tool]);
+		const first = runner.execute("first", tool.name, {});
+		await started.promise;
+		const abort = new AbortController();
+		const cancelled = runner.execute("cancelled", tool.name, {}, { detached: true, signal: abort.signal });
+		const next = runner.execute("next", tool.name, {}, { detached: true });
+		abort.abort();
+		expect(calls).toEqual(["first/1"]);
+		release.resolve();
+
+		await first;
+		await expect(cancelled).resolves.toMatchObject({ isError: true });
+		await expect(next).resolves.toMatchObject({ isError: false });
+		expect(calls).toEqual(["first/1", "next/bg-2"]);
+	});
 });
 
 describe("NestedCallRecorder", () => {

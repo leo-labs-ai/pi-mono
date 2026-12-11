@@ -139,6 +139,7 @@ import {
 	SessionManager,
 	type SessionProjection,
 } from "./session-manager.ts";
+import { notifySessionTreeCommit } from "./session-tree-commit.ts";
 import {
 	applyToolModifiers,
 	type CacheWarmingMode,
@@ -157,7 +158,7 @@ import {
 import { type BashOperations, createLocalBashOperations } from "./tools/bash.ts";
 import { createAllToolDefinitions } from "./tools/index.ts";
 import { createToolDefinitionFromAgentTool } from "./tools/tool-definition-wrapper.ts";
-import { addUsageToTotals, combineUsage, createUsageTotals } from "./usage-totals.ts";
+import { addUsageToTotals, combineUsage, createUsageTotals, getSupplementalUsage } from "./usage-totals.ts";
 import {
 	findLatestResponse,
 	getBranchSelection,
@@ -1310,6 +1311,7 @@ export class AgentSession {
 					event.message.display,
 					event.message.details,
 					event.message.modelVisible,
+					event.message.usage,
 				);
 			} else if (
 				event.message.role === "system" ||
@@ -2600,12 +2602,12 @@ export class AgentSession {
 	 * - Not streaming + triggerTurn: appends to state/session, starts new turn
 	 * - Not streaming + no trigger: appends to state/session, no turn
 	 *
-	 * @param message Custom message with customType, content, display, details, and optional model visibility
+	 * @param message Custom message with content, display, and optional metadata (including usage)
 	 * @param options.triggerTurn If true and not streaming, triggers a new LLM turn
 	 * @param options.deliverAs Delivery mode: "steer", "followUp", or "nextTurn"
 	 */
 	async sendCustomMessage<T = unknown>(
-		message: Pick<CustomMessage<T>, "customType" | "content" | "display" | "details" | "modelVisible">,
+		message: Pick<CustomMessage<T>, "customType" | "content" | "display" | "details" | "modelVisible" | "usage">,
 		options?: { triggerTurn?: boolean; deliverAs?: "steer" | "followUp" | "nextTurn" },
 	): Promise<void> {
 		const appMessage: CustomMessage<T> = {
@@ -2618,6 +2620,7 @@ export class AgentSession {
 			timestamp: Date.now(),
 		};
 		if (message.modelVisible !== undefined) appMessage.modelVisible = message.modelVisible;
+		if (message.usage !== undefined) appMessage.usage = message.usage;
 		if (options?.deliverAs === "nextTurn") {
 			this._pendingNextTurnMessages.push(appMessage);
 		} else if (this.isStreaming && options?.triggerTurn !== false) {
@@ -2650,6 +2653,7 @@ export class AgentSession {
 			appMessage.display,
 			appMessage.details,
 			appMessage.modelVisible,
+			appMessage.usage,
 		);
 		this._refreshFinalizedContext();
 		this._emit({ type: "message_start", message: appMessage });
@@ -4501,6 +4505,9 @@ export class AgentSession {
 				this.sessionManager.appendLabelChange(targetId, label);
 			}
 
+			// Invalidate branch-bound work before any awaited session_tree handler can yield on the new leaf.
+			notifySessionTreeCommit(this.sessionManager);
+
 			// Update finalized context from the canonical session projection.
 			this._refreshFinalizedContext();
 			this._restoreToolsFromTranscript();
@@ -4561,12 +4568,11 @@ export class AgentSession {
 		const usageTotals = createUsageTotals();
 
 		for (const entry of this.sessionManager.getEntries()) {
-			if (entry.type === "usage") {
-				addUsageToTotals(usageTotals, entry.usage);
-			} else if ((entry.type === "branch_summary" || entry.type === "compaction") && entry.usage) {
-				addUsageToTotals(usageTotals, entry.usage);
+			if (entry.type !== "message") {
+				const usage = getSupplementalUsage(entry);
+				if (usage) addUsageToTotals(usageTotals, usage);
+				continue;
 			}
-			if (entry.type !== "message") continue;
 			totalMessages++;
 			const message = entry.message;
 			if (message.role === "user") {

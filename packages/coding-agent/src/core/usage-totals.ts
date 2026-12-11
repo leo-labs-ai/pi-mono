@@ -53,6 +53,19 @@ export function combineUsage(first: Usage, second: Usage): Usage {
 	};
 }
 
+/** Usage persisted outside the normal chat and tool-result messages. */
+export function getSupplementalUsage(entry: SessionEntry): Usage | undefined {
+	switch (entry.type) {
+		case "usage":
+		case "branch_summary":
+		case "compaction":
+		case "custom_message":
+			return entry.usage;
+		default:
+			return undefined;
+	}
+}
+
 export interface UsageCostBreakdownEntry {
 	key: string;
 	cost: number;
@@ -75,9 +88,9 @@ export function getUsageCostBreakdown(entries: SessionEntry[]): UsageCostBreakdo
 		} else if (entry.type === "message" && entry.message.role === "toolResult" && entry.message.usage) {
 			key = "Tools/summaries";
 			usage = entry.message.usage;
-		} else if ((entry.type === "branch_summary" || entry.type === "compaction") && entry.usage) {
+		} else {
 			key = "Tools/summaries";
-			usage = entry.usage;
+			usage = getSupplementalUsage(entry);
 		}
 		if (!key || !usage) continue;
 

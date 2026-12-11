@@ -15,7 +15,7 @@ import {
 } from "@leo-labs-ai/pi-ai";
 import type { ToolResultMessage, Usage } from "@leo-labs-ai/pi-ai/compat";
 import { Type } from "typebox";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ExtensionAPI } from "../../src/core/extensions/types.ts";
 import type { CustomEntry } from "../../src/core/session-manager.ts";
 import { loadSkillsFromDir } from "../../src/core/skills.ts";
@@ -24,6 +24,8 @@ import {
 	createToolDefinitionFromAgentTool,
 	type TypeBoxAgentTool,
 } from "../../src/core/tools/tool-definition-wrapper.ts";
+import { getUsageCostBreakdown } from "../../src/core/usage-totals.ts";
+import { CODEMODE_ASYNC_RESULT_CUSTOM_TYPE } from "../../src/extensions/codemode/async-jobs.ts";
 import { joinAdjacentText, readCodemodeStore } from "../../src/extensions/codemode/execute.ts";
 import { createCodemodeExtension } from "../../src/extensions/codemode/index.ts";
 import {
@@ -958,10 +960,10 @@ describe("codemode models", () => {
 		input: ImagesContext["input"];
 	}
 
-	async function setup() {
+	async function setup(extraExtensions: HarnessOptions["extensionFactories"] = []) {
 		const harness = await createHarness({
 			initialActiveToolNames: ["codemode"],
-			extensionFactories: [createCodemodeExtension()],
+			extensionFactories: [createCodemodeExtension(), ...extraExtensions],
 		});
 		harnesses.push(harness);
 		const observed: ClassifyObservation[] = [];
@@ -1039,6 +1041,76 @@ describe("codemode models", () => {
 	}
 
 	const questions = `{ approved: { type: "bool", instructions: "Approval?", criteria: { true: "yes", false: "no" } } }`;
+
+	it.each([
+		{ directive: '"async": true', detached: true },
+		{ directive: '"detach_after_ms": 10000', detached: false },
+	])("accounts for model and descendant tool usage with $directive (#725)", async ({ directive, detached }) => {
+		const releaseLeaf = Promise.withResolvers<void>();
+		if (!detached) releaseLeaf.resolve();
+		const { harness } = await setup([
+			(pi) => {
+				const leaf = createToolDefinitionFromAgentTool({
+					name: "billed_leaf",
+					label: "Billed leaf",
+					description: "Reports test usage",
+					parameters: Type.Object({}),
+					async execute() {
+						await releaseLeaf.promise;
+						return { content: [], details: {}, usage: usage(100, 0.25) };
+					},
+				});
+				pi.registerTool(leaf);
+				pi.registerTool({
+					...leaf,
+					name: "billed_parent",
+					async execute(_id, _params, _signal, _onUpdate, ctx) {
+						const result = await ctx.executeTool("billed_leaf", {});
+						if (result.isError) throw new Error("Nested tool failed");
+						return { content: [], details: {}, usage: usage(20, 0.125) };
+					},
+				});
+			},
+		]);
+		harness.settingsManager.applyOverrides({ codemode: { async: true } });
+		harness.session.setActiveToolsByName(["codemode", "billed_leaf", "billed_parent"]);
+		await harness.session.bindExtensions({});
+
+		const result = await run(
+			harness,
+			`// @options: {${directive}}\n
+			const model = await models.getModelOfType("classifier", "scorer", "judge");
+			await models.classify(model, { state: { text: "good" }, questions: ${questions} });
+			await tools.billed_parent({});
+			return "finished";
+		`,
+		);
+		expect(result.isError, JSON.stringify(result.content)).toBe(false);
+		const expected = { input: 420, totalTokens: 420, cost: { total: 0.376 } };
+		if (detached) {
+			expect(result.usage).toBeUndefined();
+			harness.setResponses([fauxAssistantMessage("noted completion")]);
+			releaseLeaf.resolve();
+			await vi.waitFor(() => {
+				const entries = harness.sessionManager
+					.getEntries()
+					.filter(
+						(entry) => entry.type === "custom_message" && entry.customType === CODEMODE_ASYNC_RESULT_CUSTOM_TYPE,
+					);
+				expect(entries).toHaveLength(1);
+				expect(entries[0]).toMatchObject({ usage: expected });
+				expect(harness.session.isStreaming).toBe(false);
+			});
+		} else {
+			expect(result.usage).toMatchObject(expected);
+		}
+		expect(harness.session.getSessionStats().cost).toBeCloseTo(0.376);
+		expect(getUsageCostBreakdown(harness.sessionManager.getEntries())).toContainEqual({
+			key: "Tools/summaries",
+			cost: 0.376,
+			tokens: 420,
+		});
+	});
 
 	it("declares models only for the session's own codemode tool", async () => {
 		const { harness } = await setup();
