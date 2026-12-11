@@ -1,8 +1,12 @@
 import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { clearExtensionCache, loadExtensions } from "../../../src/core/extensions/loader.ts";
+
+// #713: this fixture uses only its own dependency. Keep Vitest's cold transform of
+// the unrelated host module graph out of the test, but use the real loader and jiti.
+vi.mock("../../../src/core/extensions/virtual-modules.ts", () => ({ VIRTUAL_MODULES: {} }));
 
 interface TestState {
 	depValue?: unknown;
