@@ -25,6 +25,7 @@ import {
 } from "../../src/extensions/codemode/async-jobs.ts";
 import { maxCodemodeWorkers } from "../../src/extensions/codemode/execute.ts";
 import { createCodemodeExtension } from "../../src/extensions/codemode/index.ts";
+import { CODEMODE_STORE_ENTRY_TYPE } from "../../src/extensions/codemode/tool.ts";
 import { createHarness, getMessageText, getToolResult, type Harness, type HarnessOptions } from "./harness.ts";
 
 function prefixFingerprint(context: TranscriptContext): string {
@@ -451,6 +452,118 @@ describe("AgentSession experimental async codemode", () => {
 			}
 			expect(harness.session.isStreaming).toBe(false);
 		});
+	});
+
+	it("does not write or wake the selected branch when an old job settles after tree navigation (#725)", async () => {
+		const entered = Promise.withResolvers<void>();
+		const gate = Promise.withResolvers<string>();
+		const { harness, events } = await setup({
+			settings: { codemode: { async: true } },
+			delayToolGate: () => {
+				entered.resolve();
+				return gate.promise;
+			},
+		});
+		harness.setResponses([fauxAssistantMessage("root")]);
+		await harness.session.prompt("common ancestor");
+		const root = harness.sessionManager.getLeafId()!;
+		harness.setResponses([fauxAssistantMessage("destination")]);
+		await harness.session.prompt("make a separate destination branch");
+		const destination = harness.sessionManager.getLeafId()!;
+		await harness.session.navigateTree(root);
+
+		harness.setResponses([
+			fauxAssistantMessage([
+				fauxToolCall("codemode", {
+					code:
+						'// @options: {"async": true}\n' +
+						'await tools.slow_work({ tag: "old branch" });\n' +
+						'store("old-branch-key", "should never be written");',
+				}),
+			]),
+			fauxAssistantMessage("started"),
+		]);
+		await harness.session.prompt("start work on the origin branch");
+		await entered.promise;
+		const jobId = extractJobId(getMessageText(getToolResult(harness, "codemode")));
+
+		const unexpectedWake = vi.fn(() => fauxAssistantMessage("unexpected wake on destination"));
+		harness.setResponses([unexpectedWake]);
+		await expect(harness.session.navigateTree(destination)).resolves.toMatchObject({ cancelled: false });
+		gate.resolve("late result");
+		await vi.waitFor(async () => {
+			const listed = await rpcCall<{ data: { active: unknown[]; recent: { id: string; state: string }[] } }>(
+				events,
+				CODEMODE_RPC_LIST_CHANNEL,
+				{},
+			);
+			expect(listed.data.active).toHaveLength(0);
+			expect(listed.data.recent[0]).toMatchObject({ id: jobId });
+		});
+		await harness.session.waitForIdle();
+		expect(harness.sessionManager.getBranch()).not.toContainEqual(
+			expect.objectContaining({ type: "custom", customType: CODEMODE_STORE_ENTRY_TYPE }),
+		);
+		expect(harness.session.messages).not.toContainEqual(
+			expect.objectContaining({ role: "custom", customType: CODEMODE_ASYNC_RESULT_CUSTOM_TYPE }),
+		);
+		expect(unexpectedWake).not.toHaveBeenCalled();
+		expect(harness.sessionManager.getLeafId()).toBe(destination);
+	});
+
+	it("keeps a detached job on its branch through compaction and delivers its result once", async () => {
+		const entered = Promise.withResolvers<void>();
+		const gate = Promise.withResolvers<string>();
+		const { harness } = await setup({
+			settings: { codemode: { async: true }, compaction: { keepRecentTokens: 1 } },
+			delayToolGate: () => {
+				entered.resolve();
+				return gate.promise;
+			},
+			extraExtensions: [
+				(pi) => {
+					pi.on("session_before_compact", ({ preparation }) => ({
+						compaction: {
+							summary: "compacted on the same branch",
+							firstKeptEntryId: preparation.firstKeptEntryId,
+							tokensBefore: preparation.tokensBefore,
+						},
+					}));
+				},
+			],
+		});
+		harness.setResponses([fauxAssistantMessage("old history")]);
+		await harness.session.prompt("first turn");
+		harness.setResponses([
+			fauxAssistantMessage([
+				fauxToolCall("codemode", {
+					code:
+						'// @options: {"async": true}\n' +
+						'await tools.slow_work({ tag: "compaction" });\n' +
+						'store("kept-key", 7);',
+				}),
+			]),
+			fauxAssistantMessage("started"),
+		]);
+		await harness.session.prompt("start background work");
+		await entered.promise;
+		const jobId = extractJobId(getMessageText(getToolResult(harness, "codemode")));
+		await expect(harness.session.compact()).resolves.toMatchObject({ summary: "compacted on the same branch" });
+
+		const wake = vi.fn(() => fauxAssistantMessage("saw the result after compaction"));
+		harness.setResponses([wake]);
+		gate.resolve("finished after compaction");
+		await vi.waitFor(() => expect(wake).toHaveBeenCalledTimes(1));
+		await harness.session.waitForIdle();
+		const branch = harness.sessionManager.getBranch();
+		expect(
+			branch.filter((entry) => entry.type === "custom" && entry.customType === CODEMODE_STORE_ENTRY_TYPE),
+		).toMatchObject([{ data: { set: { "kept-key": 7 } } }]);
+		expect(
+			branch.filter(
+				(entry) => entry.type === "custom_message" && entry.customType === CODEMODE_ASYNC_RESULT_CUSTOM_TYPE,
+			),
+		).toMatchObject([{ details: { jobId, state: "completed" } }]);
 	});
 
 	it("does not deliver a job that settles after shutdown begins (#725)", async () => {

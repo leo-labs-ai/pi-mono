@@ -160,6 +160,10 @@ export function createCodemodeExtension(options: CodemodeExtensionOptions = {}):
 			flushAllPending();
 			inTurn = false;
 		});
+		pi.on("session_before_tree", async () => {
+			// Invalidate before changing the leaf: both store writes and wake-ups target the current branch.
+			await asyncManager.shutdown("Session tree navigation");
+		});
 		pi.on("session_shutdown", async (event) => {
 			await asyncManager.shutdown(`Session shutdown (${event.reason})`);
 			dispose();
