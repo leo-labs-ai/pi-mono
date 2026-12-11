@@ -13,6 +13,12 @@ import {
 import { AuthStorage } from "../../src/core/auth-storage.ts";
 import { MissingSessionCwdError } from "../../src/core/session-cwd.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
+import {
+	CODEMODE_ASYNC_CONTROL_CHANNEL,
+	CODEMODE_ASYNC_RESULT_CUSTOM_TYPE,
+} from "../../src/extensions/codemode/async-jobs.ts";
+import { createCodemodeExtension } from "../../src/extensions/codemode/index.ts";
+import { CODEMODE_STORE_ENTRY_TYPE } from "../../src/extensions/codemode/tool.ts";
 import type {
 	AgentToolResult,
 	ExtensionAPI,
@@ -400,6 +406,62 @@ describe("AgentSessionRuntime characterization", () => {
 		expect(cancelAtResult).toEqual({ cancelled: true });
 		expect(events).toEqual([{ type: "session_before_fork", entryId: "missing-entry", position: "at" }]);
 	});
+
+	it.each(["fork", "shutdown"])(
+		"aborts detached codemode work without persisting a late result on %s",
+		async (action) => {
+			const entered = Promise.withResolvers<void>();
+			const release = Promise.withResolvers<void>();
+			const aborted = Promise.withResolvers<void>();
+			const registerCodemode = createCodemodeExtension();
+			const { runtime, faux } = await createRuntimeForTest((pi) => {
+				registerCodemode(pi);
+				pi.on("session_start", () => {
+					pi.events.emit(CODEMODE_ASYNC_CONTROL_CHANNEL, { action: "on" });
+				});
+				pi.registerTool({
+					name: "hold_work",
+					label: "Hold work",
+					description: "Wait for the test to release a detached job.",
+					parameters: Type.Object({}),
+					async execute(_id, _params, signal) {
+						signal?.addEventListener("abort", () => aborted.resolve(), { once: true });
+						entered.resolve();
+						await release.promise;
+						return { content: [{ type: "text", text: "late result" }], details: {} };
+					},
+				});
+			});
+			const outgoing = runtime.session.sessionManager;
+			runtime.session.setActiveToolsByName(["codemode", "hold_work"]);
+			faux.setResponses([
+				fauxAssistantMessage([
+					fauxToolCall("codemode", {
+						code: '// @options: {"async": true}\nawait tools.hold_work({});\nstore("late-key", 7);',
+					}),
+				]),
+				fauxAssistantMessage("started"),
+			]);
+			await runtime.session.prompt("start a detached job");
+			await entered.promise;
+			const boundary =
+				action === "fork" ? runtime.fork(outgoing.getLeafId()!, { position: "at" }) : runtime.dispose();
+			try {
+				await aborted.promise;
+			} finally {
+				release.resolve();
+			}
+			await boundary;
+			for (const manager of new Set([outgoing, runtime.session.sessionManager])) {
+				expect(manager.getBranch()).not.toContainEqual(
+					expect.objectContaining({ customType: CODEMODE_STORE_ENTRY_TYPE }),
+				);
+				expect(manager.getBranch()).not.toContainEqual(
+					expect.objectContaining({ customType: CODEMODE_ASYNC_RESULT_CUSTOM_TYPE }),
+				);
+			}
+		},
+	);
 
 	it("reports why an unflushed session cannot be forked", async () => {
 		const { runtime } = await createRuntimeForTest(() => {});

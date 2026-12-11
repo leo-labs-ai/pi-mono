@@ -205,6 +205,36 @@ const CodemodeSettingsSchema = Type.Object({
 			default: SETTINGS_DEFAULTS.codemode.inlineBudget,
 		}),
 	),
+	async: Type.Optional(
+		Type.Boolean({
+			description:
+				"Experimental opt-in for detached async codemode execution. Default false; PI_EXPERIMENTAL_ASYNC_CODEMODE=0 always disables.",
+			default: SETTINGS_DEFAULTS.codemode.async,
+		}),
+	),
+	asyncDetachAfterMs: Type.Optional(
+		Type.Number({
+			minimum: 0,
+			description:
+				"Optional default threshold in milliseconds after which running codemode scripts detach into background jobs when async codemode is enabled.",
+		}),
+	),
+	asyncMaxConcurrent: Type.Optional(
+		Type.Number({
+			minimum: 1,
+			maximum: 16,
+			description: "Maximum concurrent detached async codemode jobs per session (1-16).",
+			default: SETTINGS_DEFAULTS.codemode.asyncMaxConcurrent,
+		}),
+	),
+	asyncMaxTimeoutMs: Type.Optional(
+		Type.Number({
+			minimum: 1,
+			maximum: 2 * 60 * 60 * 1000,
+			description: "Maximum wall-time ceiling in milliseconds for detached async codemode jobs (up to 2 hours).",
+			default: SETTINGS_DEFAULTS.codemode.asyncMaxTimeoutMs,
+		}),
+	),
 });
 
 const PackageSourceSchema = Type.Union(

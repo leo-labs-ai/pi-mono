@@ -15,13 +15,9 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::process::{Child, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
-
-/// After the program exits, output still arriving is collected until this much silence, as for `exec`.
-const EXIT_STDIO_GRACE: Duration = Duration::from_millis(100);
 
 /// Input for a program's stdin, in arrival order.
 enum Input {
@@ -108,6 +104,8 @@ pub fn run(
     let pid = child.id();
     groups.lock().unwrap().insert(pid);
     let stop = Arc::new(AtomicBool::new(false));
+    // Only a reader can tell pipe silence (a descendant still holds it open) from output backpressure.
+    let stop_when_idle = Arc::new(AtomicBool::new(false));
     // A thread that cannot start (a task limit) fails the request; the started program is killed and reaped. Threads
     // already running see `stop` within 100 ms.
     let abandon = |mut child: Child, error: std::io::Error| {
@@ -132,6 +130,7 @@ pub fn run(
         stdout,
         sender.clone(),
         stop.clone(),
+        Some(stop_when_idle.clone()),
         Some(output.clone()),
     ) {
         return Err(abandon(child, error));
@@ -142,6 +141,7 @@ pub fn run(
         stderr,
         sender.clone(),
         stop.clone(),
+        Some(stop_when_idle.clone()),
         Some(output.clone()),
     ) {
         return Err(abandon(child, error));
@@ -192,7 +192,6 @@ pub fn run(
     let names = ["stdout", "stderr"];
     let mut ended = [false, false];
     let mut status: Option<Result<ExitStatus, String>> = None;
-    let mut idle_until: Option<Instant> = None;
     let mut aborted = false;
     let mut killed = false;
     let kill = |killed: &mut bool| {
@@ -212,18 +211,7 @@ pub fn run(
         if status.is_some() && ended[0] && ended[1] {
             break;
         }
-        let wait = match idle_until {
-            Some(idle) => {
-                let now = Instant::now();
-                if now >= idle {
-                    // A descendant may hold the pipes open after the program exited; stop waiting for it.
-                    break;
-                }
-                idle - now
-            }
-            None => Duration::from_secs(3600),
-        };
-        match receiver.recv_timeout(wait) {
+        match receiver.recv() {
             Ok(Message::Data(stream, bytes)) => {
                 output.bulk(
                     Frame::with_payload(
@@ -234,28 +222,24 @@ pub fn run(
                     ),
                     None,
                 );
-                if status.is_some() {
-                    idle_until = Some(Instant::now() + EXIT_STDIO_GRACE);
-                }
             }
             Ok(Message::Eof(stream)) => ended[stream] = true,
             Ok(Message::Exit(exit)) => {
-                // The waiter already ended the group; nothing is left to kill.
+                // The waiter already ended the group; nothing is left to kill. Drain the pipes before replying.
                 killed = true;
                 status = Some(Ok(exit));
-                idle_until = Some(Instant::now() + EXIT_STDIO_GRACE);
+                stop_when_idle.store(true, Ordering::SeqCst);
             }
             Ok(Message::WaitFailed(error)) => {
                 status = Some(Err(error));
-                idle_until = Some(Instant::now());
+                break;
             }
             Ok(Message::Cancel) => {
                 aborted = true;
                 kill(&mut killed);
             }
             Ok(Message::Kill) => kill(&mut killed),
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => break,
+            Err(_) => break,
         }
     }
     // Readers and the writer stop within 100 ms, also when a descendant still holds a pipe; removing the program
@@ -273,5 +257,74 @@ pub fn run(
             "spawn_error",
             "process did not report its exit",
         )),
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn drains_tail_after_exit_while_output_is_backpressured() {
+        let output = Arc::new(Output::default());
+        let processes = Processes::default();
+        let groups = Groups::default();
+        // Leave the link stalled above the bulk high-water mark, even after the first read.
+        let backlog = 5 * 1024 * 1024;
+        output.bulk(
+            Frame::with_payload(EVENT, 0, json!({}), vec![0; backlog]),
+            None,
+        );
+        let (done, outcome) = mpsc::channel();
+        let worker = {
+            let (output, groups, processes) = (output.clone(), groups.clone(), processes.clone());
+            thread::spawn(move || {
+                let request = ProcessRequest::from_json(&json!({
+                    "cwd": std::env::current_dir().unwrap(),
+                    "argv": ["/bin/sh", "-c", "printf a; read -r line; printf b"],
+                }))
+                .unwrap();
+                let _ = done.send(run(
+                    1,
+                    request,
+                    &output,
+                    &Control::default(),
+                    &groups,
+                    &processes,
+                ));
+            })
+        };
+        // The stdout reader has relayed `a` and has no room to read `b` yet. Let the child write `b` and exit.
+        assert!(output.wait_for_test_bulk(backlog + 1));
+        write(&processes, &json!({ "target": 1 }), b"continue\n".to_vec()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !groups.lock().unwrap().is_empty() {
+            assert!(Instant::now() < deadline, "the program did not exit");
+            thread::sleep(Duration::from_millis(5));
+        }
+        let before_drain = outcome.recv_timeout(Duration::from_millis(500));
+        let writer = {
+            let output = output.clone();
+            thread::spawn(move || {
+                let mut wire = Vec::new();
+                output.run(&mut wire);
+                wire
+            })
+        };
+        let exit =
+            before_drain.unwrap_or_else(|_| outcome.recv_timeout(Duration::from_secs(5)).unwrap());
+        output.close();
+        worker.join().unwrap();
+        let wire = writer.join().unwrap();
+        let mut input = wire.as_slice();
+        let mut stdout = Vec::new();
+        while let Some(frame) = crate::frame::read_frame(&mut input).unwrap() {
+            if frame.id == 1 && frame.json["stream"] == "stdout" {
+                stdout.extend(frame.payload);
+            }
+        }
+        assert_eq!(exit.unwrap()["exitCode"], 0);
+        assert_eq!(stdout, b"ab");
     }
 }

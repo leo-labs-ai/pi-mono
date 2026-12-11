@@ -226,10 +226,20 @@ for (const block of result.output) {
 }
 ```
 
+## Experimental async scripts
+
+Async scripts are off by default. Opt in with `settings.codemode.async: true` or `PI_EXPERIMENTAL_ASYNC_CODEMODE=1`, then use a first-line `// @options: {"async": true}` to detach immediately or `// @options: {"detach_after_ms": 5000}` to return the result inline if it finishes before the deadline. If you explicitly configure `settings.codemode.asyncDetachAfterMs`, it supplies the detach deadline for scripts without their own async choice.
+
+Timed scripts use background tool rules from the start, even when they return inline. Interactive tools such as `ask_user_question` are rejected before execution, and nested calls do not emit live foreground rows or get counted as foreground calls. Model and nested-tool usage count toward the session totals on the inline result or the detached completion notice. Use `// @options: {"async": false}` to run in the foreground when you need interactive tools or foreground nested-call recording.
+
+Switching branches cancels active detached scripts; a veto or an aborted branch summary does not. Cancelled scripts do not write to the destination branch's store or deliver completion there. Ending or replacing a session, including forking, also cancels its jobs. Compaction stays on the current branch and does not cancel them.
+
+The core handles `codemode:rpc:stop` for extensions. The separate `my-pi` companion provides `/codemode-async`, `/codemode-jobs`, `/codemode-cancel`, and `TaskStop` integration; those controls are not built into this runtime.
+
 ## Limits
 
 - A script's VM has 256 MB of memory. Running out throws `InternalError: out of memory`; filter or aggregate large data instead of accumulating it.
 - On Bun, stopping a script or reaching its deadline ends the call promptly, but a built-in that does not poll QuickJS's interrupt handler can keep computing in its worker until it returns.
-- At most two codemode workers may be alive across all sessions in one pi process; `PI_CODEMODE_MAX_WORKERS` changes the limit. A cancelled worker occupies its slot until it exits. At capacity, new scripts wait for a free worker in arrival order. A script that gets no worker within 60 seconds, or before its `timeout_ms`, fails without running.
+- The worker limit is shared across all sessions in one Pi process. It defaults to two, rising to the highest `codemode.asyncMaxConcurrent` among async-enabled sessions plus two. A positive integer `PI_CODEMODE_MAX_WORKERS` overrides that limit. A cancelled worker occupies its slot until it exits. At capacity, new scripts wait for a free worker in arrival order. A script that gets no worker within 60 seconds, or before its `timeout_ms`, fails without running.
 - A script that waits on a promise that can never settle (no tool call pending) fails immediately, since there are no timers.
 - Scripts cannot start other `codemode` scripts.
