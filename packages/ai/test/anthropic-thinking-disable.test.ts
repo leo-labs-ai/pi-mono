@@ -6,6 +6,7 @@ interface AnthropicThinkingPayload {
 	messages: Array<{ role: string; output_config?: { effort?: string } }>;
 	thinking?: { type: string; budget_tokens?: number; display?: string };
 	output_config?: { effort?: string };
+	temperature?: number;
 }
 
 class PayloadCaptured extends Error {
@@ -156,6 +157,12 @@ describe("Anthropic thinking disable payload", () => {
 		expect(payload.thinking).toEqual({ type: "between_tools" });
 		expect(payload.output_config).toBeUndefined();
 		expect(payload.messages.some((message) => message.output_config !== undefined)).toBe(false);
+	});
+
+	it("uses between_tools without temperature on the Cloudflare Anthropic passthrough", async () => {
+		const payload = await capturePayload(getModel("cloudflare-ai-gateway", "claude-sonnet-5-5"), { temperature: 0 });
+		expect(payload.thinking).toEqual({ type: "between_tools" });
+		expect(payload.temperature).toBeUndefined();
 	});
 
 	it("preserves adaptive thinking for Sonnet 5.5 when reasoning is enabled", async () => {

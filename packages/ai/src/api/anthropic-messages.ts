@@ -1477,7 +1477,9 @@ function buildParams(
 	// even when the catalog still has off: null because full disable is unsupported.
 	const betweenTools =
 		thinkingOff &&
-		(model.provider === "anthropic" || model.provider === "clawrouter") &&
+		(model.provider === "anthropic" ||
+			model.provider === "clawrouter" ||
+			model.provider === "cloudflare-ai-gateway") &&
 		/^claude-sonnet-5[.-]5(?:-200k)?$/.test(model.id);
 	const thinkingDisabled = thinkingOff && model.thinkingLevelMap?.off !== null;
 	// Off-mode requests must not replay higher effort markers or add adaptive block binding.
