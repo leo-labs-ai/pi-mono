@@ -20,7 +20,7 @@ const THINKING_SELECT_LIST_LAYOUT: SelectListLayoutOptions = {
 	maxPrimaryColumnWidth: 32,
 };
 
-const LEVEL_DESCRIPTIONS: Record<ThinkingLevel, string> = {
+export const THINKING_DESCRIPTIONS: Record<ThinkingLevel, string> = {
 	off: "No reasoning",
 	minimal: "Very brief reasoning (~1k tokens)",
 	low: "Light reasoning (~2k tokens)",
@@ -28,6 +28,7 @@ const LEVEL_DESCRIPTIONS: Record<ThinkingLevel, string> = {
 	high: "Deep reasoning (~16k tokens)",
 	xhigh: "Extra-high reasoning (~32k tokens)",
 	max: "Maximum reasoning",
+	persistent: "Up to 24 hours of reasoning, high usage",
 };
 
 /**
@@ -69,7 +70,7 @@ export class ThinkingSelectorComponent extends Container implements Focusable {
 			value: level,
 			label: `${level === currentLevel ? "✓ " : "  "}${level}`,
 			description:
-				level === defaultThinkingLevel ? `${LEVEL_DESCRIPTIONS[level]} · default` : LEVEL_DESCRIPTIONS[level],
+				level === defaultThinkingLevel ? `${THINKING_DESCRIPTIONS[level]} · default` : THINKING_DESCRIPTIONS[level],
 		}));
 
 		// Add top border

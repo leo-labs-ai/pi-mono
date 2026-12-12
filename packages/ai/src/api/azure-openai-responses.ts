@@ -17,7 +17,7 @@ import {
 	getResponsesToolSupport,
 	processResponsesStream,
 } from "./openai-responses-shared.ts";
-import { buildBaseOptions, resolveSamplingParams } from "./simple-options.ts";
+import { buildBaseOptions, clampReasoning, resolveSamplingParams } from "./simple-options.ts";
 
 const AZURE_TOOL_CALL_PROVIDERS = new Set(["openai", "openai-codex", "opencode", "azure"]);
 // OpenAI Responses rejects max_output_tokens below 16: https://github.com/earendil-works/pi/issues/6265
@@ -143,7 +143,7 @@ export const streamSimple: StreamFunction<"azure-openai-responses", SimpleStream
 		toolChoice: options?.toolChoice,
 	} satisfies AzureOpenAIResponsesOptions;
 	const clampedReasoning = options?.reasoning ? clampThinkingLevel(model, options.reasoning) : undefined;
-	const reasoningEffort = clampedReasoning === "off" ? undefined : clampedReasoning;
+	const reasoningEffort = clampReasoning(clampedReasoning);
 
 	return stream(model, context, {
 		...base,

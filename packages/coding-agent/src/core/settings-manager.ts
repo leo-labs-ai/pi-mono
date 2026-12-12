@@ -1,5 +1,5 @@
 import type { ThinkingLevel } from "@leo-labs-ai/pi-agent-core";
-import type { Model } from "@leo-labs-ai/pi-ai";
+import { DEFAULT_PERSISTENT_TIMEOUT_MS, type Model } from "@leo-labs-ai/pi-ai";
 import type { ScrollViewScrollbar, TerminalCapabilities, WheelScrollLines } from "@leo-labs-ai/pi-tui";
 import { randomUUID } from "crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
@@ -959,6 +959,12 @@ export class SettingsManager {
 
 	getHttpIdleTimeoutMs(): number {
 		return parseTimeoutSetting(this.settings.httpIdleTimeoutMs, "httpIdleTimeoutMs") ?? DEFAULT_HTTP_IDLE_TIMEOUT_MS;
+	}
+
+	getPersistentTimeoutMs(): number {
+		return (
+			parseTimeoutSetting(this.settings.persistentTimeoutMs, "persistentTimeoutMs") ?? DEFAULT_PERSISTENT_TIMEOUT_MS
+		);
 	}
 
 	setHttpIdleTimeoutMs(timeoutMs: number): void {

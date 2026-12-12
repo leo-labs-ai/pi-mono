@@ -11,10 +11,11 @@ import {
 	str,
 	union,
 } from "@earendil-works/pi-schema";
+import { MODEL_THINKING_LEVELS, THINKING_LEVELS } from "../utils/model-operations.ts";
 import { openObject as object } from "./schema-builders.ts";
 
-export const THINKING_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
-export const MODEL_THINKING_LEVELS = ["off", ...THINKING_LEVELS] as const;
+export { MODEL_THINKING_LEVELS, THINKING_LEVELS };
+
 export const MODEL_INPUT_MODALITIES = ["text", "image"] as const;
 export const CACHE_RETENTIONS = ["none", "short", "long"] as const;
 export const MODEL_PROMPT_CACHE_RETENTIONS = ["short", "long"] as const;
@@ -34,10 +35,11 @@ export const ThinkingLevelMapSchema = object(
 		high: opt(ThinkingLevelMapValueSchema),
 		xhigh: opt(ThinkingLevelMapValueSchema),
 		max: opt(ThinkingLevelMapValueSchema),
+		persistent: opt(union([oneOf(["persistent"]), nul()])),
 	},
 	{
 		description:
-			"Provider value sent for each thinking level. null marks a level unsupported. Levels the model does not map use the provider's default value through high; xhigh and max are unsupported.",
+			"Provider value sent for each thinking level. null marks a level unsupported. Levels through high use the provider default when omitted. xhigh, max and persistent require a declaration. Only explicit selections can use persistent.",
 	},
 );
 

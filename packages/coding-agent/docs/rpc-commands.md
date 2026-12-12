@@ -279,9 +279,9 @@ Set the reasoning/thinking level for models that support it.
 {"type": "set_thinking_level", "level": "high"}
 ```
 
-Levels: `"off"`, `"minimal"`, `"low"`, `"medium"`, `"high"`, `"xhigh"`, `"max"`
+The levels are `"off"`, `"minimal"`, `"low"`, `"medium"`, `"high"`, `"xhigh"`, `"max"`, and `"persistent"`.
 
-`"xhigh"` and `"max"` are exposed only when supported by the selected model. Some models, including GPT-5.6, expose both.
+`"xhigh"`, `"max"`, and `"persistent"` require support from the selected model. Select [Persistent](models.md#select-a-model) explicitly for long-running reasoning.
 
 Response:
 ```json
@@ -290,7 +290,7 @@ Response:
 
 ### cycle_thinking_level
 
-Cycle through available thinking levels. Returns `null` data if model doesn't support thinking.
+Cycle through ordinary thinking levels, skipping `"persistent"`. Returns `null` data if the model has no levels to cycle through.
 
 ```json
 {"type": "cycle_thinking_level"}
