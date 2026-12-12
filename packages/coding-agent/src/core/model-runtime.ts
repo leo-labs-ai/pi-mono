@@ -1067,7 +1067,9 @@ export class ModelRuntime implements Models {
 		const routed = `${name} routed to ${route.model.provider}/${route.model.id}`;
 		if (!target) throw new Error(`${routed}, which is not a physical model.`);
 		if (!this.hasConfiguredAuth(target.provider)) throw new Error(`${routed}, which has no credentials.`);
-		return { model: target, thinkingLevel: clampThinkingLevel(target, route.thinkingLevel), state: route.state };
+		// A router may reduce effort but must never opt a user into a persistent turn.
+		const level = route.thinkingLevel === "persistent" ? options.thinkingLevel : route.thinkingLevel;
+		return { model: target, thinkingLevel: clampThinkingLevel(target, level), state: route.state };
 	}
 
 	/** A catalog chat model that is not virtual. */

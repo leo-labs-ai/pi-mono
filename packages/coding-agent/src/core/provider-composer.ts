@@ -27,7 +27,11 @@ import {
 	type TranscriptContext,
 } from "@leo-labs-ai/pi-ai";
 import { getApiProvider } from "@leo-labs-ai/pi-ai/compat";
-import { classifierErrorResult, imageErrorResult } from "@leo-labs-ai/pi-ai/utils/model-operations";
+import {
+	classifierErrorResult,
+	imageErrorResult,
+	MODEL_THINKING_LEVELS,
+} from "@leo-labs-ai/pi-ai/utils/model-operations";
 import type { ModelConfig, ModelsJsonModel, ModelsJsonModelOverride, ModelsJsonProvider } from "./model-config.ts";
 import {
 	clearConfigValueCache,
@@ -169,7 +173,7 @@ function mergeSamplingParamsByThinkingLevel(
 ): Model<Api>["samplingParamsByThinkingLevel"] {
 	if (!override) return base;
 	const merged = { ...base };
-	for (const level of ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const) {
+	for (const level of MODEL_THINKING_LEVELS) {
 		const params = override[level];
 		if (params) merged[level] = { ...base?.[level], ...params };
 	}
@@ -574,8 +578,19 @@ export function composeModelProvider(
 			];
 		}
 		return models.map((model) => {
+			if (!isModelType(model, "chat")) return model;
+			// ClawRouter's ordinary effort catalog stops at max. Only these personal
+			// subscription routes also support persistent. An explicit null opts out.
+			if (
+				providerId === "clawrouter-personal" &&
+				(model.api === "openai-responses" || model.api === "openai-codex-responses") &&
+				(model.id === "gpt-6.3-astra" || model.id === "gpt-6.3-astra-200k") &&
+				model.thinkingLevelMap?.persistent === undefined
+			) {
+				model = { ...model, thinkingLevelMap: { ...model.thinkingLevelMap, persistent: "persistent" } };
+			}
 			const override = config?.modelOverrides?.[model.id];
-			return override && isModelType(model, "chat") ? applyModelOverride(model, override) : model;
+			return override ? applyModelOverride(model, override) : model;
 		});
 	};
 	// Validate eagerly so registration/reload reports structural errors immediately.
