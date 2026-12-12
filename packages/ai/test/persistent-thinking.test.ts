@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { getEffortThinkingLevelMap } from "../catalog/reasoning.ts";
 import { stream as streamCodex, streamSimple as streamSimpleCodex } from "../src/api/openai-codex-responses.ts";
 import { stream as streamResponses, streamSimple as streamSimpleResponses } from "../src/api/openai-responses.ts";
@@ -95,6 +95,64 @@ describe("persistent thinking", () => {
 		expect(clampThinkingLevel({ ...model, thinkingLevelMap: {} }, "persistent")).toBe("high");
 		expect(clampReasoning("persistent")).toBe("max");
 		expect(thinkingBudgetForLevel("persistent", { high: 1234 })).toBe(1234);
+	});
+
+	it.each([
+		{ failure: "connect", sends: 0, requests: 1, stopReason: "stop" },
+		{ failure: "disconnect after send", sends: 1, requests: 0, stopReason: "error" },
+		{ failure: "error after creation", sends: 1, requests: 0, stopReason: "error" },
+		{ failure: "previous_response_not_found", sends: 2, requests: 0, stopReason: "stop" },
+		{ failure: "websocket_connection_limit_reached", sends: 2, requests: 0, stopReason: "stop" },
+	])("recovers only unsubmitted or explicitly rejected Codex work on $failure", async (scenario) => {
+		const completion = { type: "response.completed", response: { id: "resp_1", status: "completed" } };
+		const sent: unknown[] = [];
+		class Socket extends EventTarget {
+			constructor() {
+				super();
+				queueMicrotask(() => this.dispatchEvent(new Event(scenario.failure === "connect" ? "error" : "open")));
+			}
+
+			send(data: string): void {
+				sent.push(JSON.parse(data));
+				queueMicrotask(() => {
+					if (scenario.failure === "disconnect after send") {
+						this.dispatchEvent(new Event("close"));
+						return;
+					}
+					const emit = (event: unknown): void => {
+						this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(event) }));
+					};
+					if (sent.length > 1) {
+						emit(completion);
+						return;
+					}
+					if (scenario.failure === "error after creation") {
+						emit({ type: "response.created", response: { id: "resp_1", status: "in_progress" } });
+						emit({ type: "error", error: { code: "previous_response_not_found" } });
+						return;
+					}
+					if (scenario.failure === "previous_response_not_found") emit({ type: "codex.rate_limits" });
+					emit({ type: "error", error: { code: scenario.failure } });
+				});
+			}
+
+			close(): void {}
+		}
+		vi.stubGlobal("WebSocket", Socket);
+		onTestFinished(() => {
+			vi.unstubAllGlobals();
+		});
+		const fetch = vi.fn(async () => new Response(`data: ${JSON.stringify(completion)}\n\n`));
+		const result = await streamCodex({ ...codex, compat: { sendChatgptAccountId: false } }, context, {
+			apiKey: "test",
+			reasoningEffort: "persistent",
+			transport: "auto",
+			fetch,
+		}).result();
+		expect(result.stopReason).toBe(scenario.stopReason);
+		expect(sent).toHaveLength(scenario.sends);
+		expect(fetch).toHaveBeenCalledTimes(scenario.requests);
+		for (const body of sent) expect(body).toMatchObject({ reasoning: { effort: "persistent" } });
 	});
 
 	it.each(["Responses", "Codex"] as const)("sends top-level persistent effort on %s", async (api) => {

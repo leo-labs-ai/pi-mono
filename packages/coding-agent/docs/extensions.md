@@ -1960,9 +1960,11 @@ Get the current thinking level. Level is clamped to model capabilities (non-reas
 `pi.setThinkingLevel()` changes the thinking level for the current session. The change is recorded in session history and restored when that session is resumed, but it does not change the configured default used by new sessions.
 
 ```typescript
-const current = pi.getThinkingLevel();  // "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+const current = pi.getThinkingLevel();  // "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "persistent"
 pi.setThinkingLevel("high");
 ```
+
+Reserve `"persistent"` for an explicit user selection. Exclude it from automatic effort changes even when the model supports it.
 
 ### pi.events
 

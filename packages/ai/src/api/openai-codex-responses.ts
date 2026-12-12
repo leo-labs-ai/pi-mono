@@ -353,11 +353,11 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 			}
 
 			if (transport !== "sse" && !websocketDisabledForSession) {
-				let websocketStarted = false;
 				let retriedWebSocketConnectionLimit = false;
 				let retriedMissingWebSocketContinuation = false;
 				while (true) {
-					websocketStarted = false;
+					let submitted = false;
+					let websocketStarted = false;
 					try {
 						await processWebSocketStream(
 							resolveCodexWebSocketUrl(model.baseUrl),
@@ -366,6 +366,9 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 							output,
 							stream,
 							model,
+							() => {
+								submitted = true;
+							},
 							() => {
 								websocketStarted = true;
 								if (!startEmitted) {
@@ -393,11 +396,13 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 						stream.end();
 						return;
 					} catch (error) {
-						// A socket can drop after submission but before the first event. Do not replay that work over SSE.
-						if (options?.reasoningEffort === "persistent") throw error;
 						const aborted = options?.signal?.aborted;
 						const connectionLimitBeforeStart = !websocketStarted && isWebSocketConnectionLimitReachedError(error);
 						const previousResponseNotFound = isPreviousResponseNotFoundError(error);
+						// After send, even a silent disconnect can leave a costly turn running. Only recover an explicit rejection.
+						if (options?.reasoningEffort === "persistent" && submitted) {
+							if (output.responseId || !(connectionLimitBeforeStart || previousResponseNotFound)) throw error;
+						}
 						if (!aborted && previousResponseNotFound && !retriedMissingWebSocketContinuation) {
 							retriedMissingWebSocketContinuation = true;
 							continue;
@@ -1601,6 +1606,7 @@ async function processWebSocketStream(
 	output: AssistantMessage,
 	stream: AssistantMessageEventStream,
 	model: Model<"openai-codex-responses">,
+	onSubmitted: () => void,
 	onStart: () => void,
 	idleTimeoutMs: number | undefined,
 	websocketConnectTimeoutMs: number | undefined,
@@ -1644,6 +1650,7 @@ async function processWebSocketStream(
 	}
 	try {
 		socket.send(JSON.stringify({ type: "response.create", ...requestBody }));
+		onSubmitted();
 		await processResponsesStream(
 			startWebSocketOutputOnFirstEvent(
 				mapCodexEvents(
