@@ -136,7 +136,7 @@ Options:
 
 Notes:
   - Uses createAgentSession() from the coding-agent SDK
-  - Provider/model fixed to openai-codex/gpt-6.1-sol
+  - Provider/model fixed to openai-codex/gpt-6.2-sol
   - Thinking level fixed to low
   - Activates exactly one deterministic custom tool
   - Prompts are intentionally > 1024 tokens and explicitly describe the test
@@ -281,9 +281,9 @@ async function main(): Promise<void> {
 	const authStorage = AuthStorage.create();
 	const modelRegistry = await createModelRegistry(authStorage);
 
-	const model = getModel("openai-codex", "gpt-6.1-sol");
+	const model = getModel("openai-codex", "gpt-6.2-sol");
 	if (!model) {
-		throw new Error("Model openai-codex/gpt-6.1-sol not found");
+		throw new Error("Model openai-codex/gpt-6.2-sol not found");
 	}
 	const baseModel = { ...model, maxTokens: args.maxTokens };
 	const streamSimpleOpenAICodexResponsesForRegistry = (
@@ -334,7 +334,7 @@ async function main(): Promise<void> {
 	const turnElapsedMs: number[] = [];
 	let previousCacheRead: number | null = null;
 
-	console.log(`provider openai-codex, model gpt-6.1-sol`);
+	console.log(`provider openai-codex, model gpt-6.2-sol`);
 	console.log(`session ${session.sessionFile}`);
 	console.log(`turns ${args.turns}, transport ${args.transport}, reasoning low, maxTokens ${args.maxTokens}`);
 	console.log("");
