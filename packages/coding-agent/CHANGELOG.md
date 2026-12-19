@@ -9,6 +9,8 @@ This package's release notes are split:
 
 ## Unreleased
 
+- Default models: `openai`, `azure`, `openai-codex` and `github-copilot` default to `gpt-6.2-sol` (was `gpt-6.1-sol`); `openrouter`, `moonshotai`, `moonshotai-cn`, `huggingface` and `opencode` default to Kimi K3 (was Kimi K2.7 Code); `cloudflare-workers-ai` and `cloudflare-ai-gateway` default to GLM-5.3, because Workers AI does not serve Kimi K3. Kimi K2.7 Code and GPT-6.1 Sol stay in the catalog.
+
 - Experimental opt-in async Code Mode (`settings.codemode.async`, `PI_EXPERIMENTAL_ASYNC_CODEMODE=1`, default off): scripts may detach via line-1 `// @options: {"async": true}` or `{"detach_after_ms": N}` and continue running while the user sends follow-up messages, delivering completion once as a trailing follow-up custom message (`codemode-async-result`) with bounded concurrency/timeouts, detached permission/capability guards, and byte-identical `systemPrompt`/`tools[]` prefixes.
 
 - Fix: compaction no longer fails in a loop with "generation hit the token cap" once a turn pushes the context past the model window. The cache-safe summary request replays the whole live transcript, so at 218k tokens on a 200k model it was left with `max_tokens` = 1. Compaction now uses the standalone summary request when the replay would leave under 8k output tokens, and retries once standalone when a cache-safe summary stops on the token cap ([#722](https://github.com/leo-labs-ai/pi-mono/pull/722)).

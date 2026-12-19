@@ -94,6 +94,9 @@ describe("getSupportedThinkingLevels", () => {
 		"gpt-6-luna",
 		"gpt-6.1-sol",
 		"gpt-6.1-terra",
+		"gpt-6.2-astra",
+		"gpt-6.2-sol",
+		"gpt-6.3-astra",
 	] as const)("includes xhigh for openai-codex %s models", (modelId) => {
 		const model = getModel("openai-codex", modelId);
 		expect(model).toBeDefined();
@@ -109,20 +112,23 @@ describe("getSupportedThinkingLevels", () => {
 		},
 	);
 
-	// OpenAI and Codex reject reasoning.effort "none" for GPT-6.1 Sol.
-	it("does not support off for GPT-6.1 Sol", () => {
-		const expected = {
-			openai: ["low", "medium", "high", "xhigh", "max"],
-			azure: ["low", "medium", "high", "xhigh", "max"],
-			"openai-codex": ["minimal", "low", "medium", "high", "xhigh", "max"],
-		} as const;
-		for (const [provider, levels] of Object.entries(expected)) {
-			const model = getModel(provider as keyof typeof expected, "gpt-6.1-sol");
-			expect(model).toBeDefined();
-			expect(getSupportedThinkingLevels(model!)).toEqual(levels);
-			expect(model!.thinkingLevelMap?.off).toBeNull();
-		}
-	});
+	// OpenAI and Codex reject reasoning.effort "none" for GPT-6.1 Sol, GPT-6.2, and GPT-6.3 Astra.
+	it.each(["gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"] as const)(
+		"does not support off for %s",
+		(modelId) => {
+			const expected = {
+				openai: ["low", "medium", "high", "xhigh", "max"],
+				azure: ["low", "medium", "high", "xhigh", "max"],
+				"openai-codex": ["minimal", "low", "medium", "high", "xhigh", "max"],
+			} as const;
+			for (const [provider, levels] of Object.entries(expected)) {
+				const model = getModel(provider as keyof typeof expected, modelId);
+				expect(model).toBeDefined();
+				expect(getSupportedThinkingLevels(model!)).toEqual(levels);
+				expect(model!.thinkingLevelMap?.off).toBeNull();
+			}
+		},
+	);
 
 	// GPT-6.1 Terra accepts reasoning.effort "none" but, like GPT-6.1 Sol, rejects "minimal".
 	it("supports off but not minimal for GPT-6.1 Terra", () => {
@@ -140,6 +146,9 @@ describe("getSupportedThinkingLevels", () => {
 		// Codex serves GPT-6.1 Sol with a 500K default context window (#10840)
 		["gpt-6.1-sol", { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 }, 500000],
 		["gpt-6.1-terra", { input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25 }, 500000],
+		["gpt-6.2-astra", { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 }, 272000],
+		["gpt-6.2-sol", { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 }, 500000],
+		["gpt-6.3-astra", { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 }, 272000],
 	] as const)("includes official metadata for OpenAI and Codex %s", (modelId, cost, codexContextWindow) => {
 		for (const provider of ["openai", "openai-codex"] as const) {
 			const model = getModel(provider, modelId);
@@ -169,12 +178,17 @@ describe("getSupportedThinkingLevels", () => {
 		}
 	});
 
-	it.each(["gpt-6-astra", "gpt-6-luna", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.1-terra"] as const)(
-		"uses the Azure Foundry 1.05M context window for %s",
-		(modelId) => {
-			expect(getModel("azure", modelId)?.contextWindow).toBe(1050000);
-		},
-	);
+	it.each([
+		"gpt-6-astra",
+		"gpt-6-luna",
+		"gpt-6-sol",
+		"gpt-6.1-sol",
+		"gpt-6.1-terra",
+		"gpt-6.2-astra",
+		"gpt-6.2-sol",
+	] as const)("uses the Azure Foundry 1.05M context window for %s", (modelId) => {
+		expect(getModel("azure", modelId)?.contextWindow).toBe(1050000);
+	});
 
 	it("includes only medium/high/xhigh for OpenAI GPT-5.5 Pro", () => {
 		const model = getModel("openai", "gpt-5.5-pro");
