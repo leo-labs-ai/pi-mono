@@ -15,7 +15,36 @@ const ALLOWED_FALLBACK_MODELS: Record<string, string[]> = {
 };
 
 const MODELS_WITH_1M_CONTEXT = new Set(["claude-opus-4-6", "claude-sonnet-4-6"]);
-const MODELS_55 = new Set(["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]);
+const MODELS_55 = new Set(["claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]);
+
+// Released 2026-12-21; models.dev may not list 5.6 for Anthropic yet.
+// https://platform.claude.com/docs/en/models/opus-5-6/overview
+const CLAUDE_OPUS_5_6: Model<"anthropic-messages"> = {
+	id: "claude-opus-5-6",
+	name: "Claude Opus 5.6",
+	api: "anthropic-messages",
+	baseUrl: "https://api.anthropic.com",
+	provider: "anthropic",
+	reasoning: true,
+	input: ["text", "image"],
+	cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
+	contextWindow: 1000000,
+	maxTokens: 128000,
+};
+
+// https://platform.claude.com/docs/en/models/sonnet-5-6/overview
+const CLAUDE_SONNET_5_6: Model<"anthropic-messages"> = {
+	id: "claude-sonnet-5-6",
+	name: "Claude Sonnet 5.6",
+	api: "anthropic-messages",
+	baseUrl: "https://api.anthropic.com",
+	provider: "anthropic",
+	reasoning: true,
+	input: ["text", "image"],
+	cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+	contextWindow: 1000000,
+	maxTokens: 128000,
+};
 
 // Released 2026-11-09; models.dev does not list it for Anthropic yet.
 // https://platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2
@@ -45,7 +74,7 @@ export default defineProvider({
 					return model;
 				},
 			}),
-			[CLAUDE_FABLE_5_2],
+			[CLAUDE_FABLE_5_2, CLAUDE_OPUS_5_6, CLAUDE_SONNET_5_6],
 		),
 	finalize: (model) => {
 		if (model.api !== "anthropic-messages") return;
