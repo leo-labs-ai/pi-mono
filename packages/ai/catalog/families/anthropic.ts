@@ -13,8 +13,9 @@ function stripPrefix(modelId: string): string {
 export function supportsClaudeMidConvoEffort(modelId: string): boolean {
 	const id = stripPrefix(modelId);
 	return (
-		/^claude-opus-(?:5|5[.-]5)(?:-\d{8})?$/.test(id) ||
-		/^claude-(?:sonnet|haiku)-5[.-]5(?:-\d{8})?$/.test(id) ||
+		/^claude-opus-(?:5|5[.-][56])(?:-\d{8})?$/.test(id) ||
+		/^claude-sonnet-5[.-][56](?:-\d{8})?$/.test(id) ||
+		/^claude-haiku-5[.-]5(?:-\d{8})?$/.test(id) ||
 		/^claude-(?:fable|mythos)-5[.-][12](?:-\d{8})?$/.test(id)
 	);
 }
@@ -27,8 +28,9 @@ const DISABLED_THINKING_MODELS = new Set(["claude-opus-5", "claude-haiku-5-5", "
 /** Models that accept system messages and tool changes after the conversation starts. */
 export function supportsClaudeMidConvoSystemMessages(modelId: string): boolean {
 	return (
-		/^claude-opus-(?:4[.-]8|5(?:[.-]5)?)(?:-\d{8})?$/.test(modelId) ||
-		/^claude-(?:sonnet|haiku)-5[.-]5(?:-\d{8})?$/.test(modelId) ||
+		/^claude-opus-(?:4[.-]8|5(?:[.-][56])?)(?:-\d{8})?$/.test(modelId) ||
+		/^claude-sonnet-5[.-][56](?:-\d{8})?$/.test(modelId) ||
+		/^claude-haiku-5[.-]5(?:-\d{8})?$/.test(modelId) ||
 		/^claude-(?:fable|mythos)-5(?:[.-][12])?(?:-\d{8})?$/.test(modelId)
 	);
 }
