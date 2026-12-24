@@ -15,7 +15,13 @@ const ALLOWED_FALLBACK_MODELS: Record<string, string[]> = {
 };
 
 const MODELS_WITH_1M_CONTEXT = new Set(["claude-opus-4-6", "claude-sonnet-4-6"]);
-const MODELS_55 = new Set(["claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]);
+const MODELS_55 = new Set([
+	"claude-opus-5-6",
+	"claude-sonnet-5-6",
+	"claude-opus-5-5",
+	"claude-sonnet-5-5",
+	"claude-haiku-5-5",
+]);
 
 // Released 2026-12-21; models.dev may not list 5.6 for Anthropic yet.
 // https://platform.claude.com/docs/en/models/opus-5-6/overview

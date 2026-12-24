@@ -11,6 +11,8 @@ This package's release notes are split:
 
 - Add `claude-opus-5-6` and `claude-sonnet-5-6` to the Anthropic model catalog with 1M context, 128K max output, adaptive thinking, and mid-conversation effort/system-message support.
 
+- Add the Claude Opus 5.6 and Sonnet 5.6 rows (Anthropic, Amazon Bedrock, Cloudflare AI Gateway, GitHub Copilot, OpenCode, OpenRouter, Radius and Vercel AI Gateway) to `model-catalog.snapshot.json`, patched from the generated catalog. GitHub Copilot `claude-opus-5.6` gets the same thinking levels as `claude-opus-5.5`. The 5.5 rows stay in the catalog.
+
 - Add GPT-6.2 Sol, GPT-6.2 Astra and GPT-6.3 Astra to the OpenAI, Azure and Codex catalogs with pricing, thinking levels, tool search and mid-conversation effort (cherry-picked from upstream e56d35ce5e and 03808d77c7). Codex GPT-6.2 Sol uses the 500k window `/backend-api/codex/models` returns.
 
 - Fix: Anthropic message conversion skips undeclared `tool_removal` blocks and tracks declarations across additions and removals, so it does not send a removal for a tool absent from its declared set.

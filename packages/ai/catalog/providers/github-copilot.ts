@@ -104,7 +104,8 @@ export default defineProvider({
 							supportsReasoningEffort: false,
 						};
 					}
-					if (model.id === "claude-opus-5.5") mergeThinking(result, claude55ThinkingLevels(model.id));
+					if (model.id === "claude-opus-5.5" || model.id === "claude-opus-5.6")
+						mergeThinking(result, claude55ThinkingLevels(model.id));
 					return result;
 				},
 			}),

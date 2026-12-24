@@ -736,7 +736,7 @@ describe("default model selection", () => {
 	});
 
 	test("anthropic default tracks current model", () => {
-		expect(defaultModelPerProvider.anthropic).toBe("claude-opus-5-5");
+		expect(defaultModelPerProvider.anthropic).toBe("claude-opus-5-6");
 	});
 
 	test("xai default tracks current model", () => {
