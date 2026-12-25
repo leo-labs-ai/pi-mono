@@ -70,6 +70,7 @@ import { buildCopilotDynamicHeaders, hasCopilotVisionInput } from "./github-copi
 import { clampOpenAIPromptCacheKey } from "./openai-prompt-cache.ts";
 import {
 	buildBaseOptions,
+	clampReasoning,
 	clampThinkingBudgetToAnswerRoom,
 	resolveSamplingParams,
 	thinkingBudgetForLevel,
@@ -729,7 +730,7 @@ export const streamSimple: StreamFunction<"openai-completions", SimpleStreamOpti
 		toolChoice: options?.toolChoice,
 	} satisfies OpenAICompletionsOptions;
 	const clampedReasoning = options?.reasoning ? clampThinkingLevel(model, options.reasoning) : undefined;
-	const reasoningEffort = clampedReasoning === "off" ? undefined : clampedReasoning;
+	const reasoningEffort = clampReasoning(clampedReasoning);
 
 	return stream(model, context, {
 		...base,

@@ -66,6 +66,7 @@ import {
 	getModelType,
 	imageErrorResult,
 	isModelType,
+	MODEL_THINKING_LEVELS,
 } from "./utils/model-operations.ts";
 import { normalizeContext } from "./utils/transcript.ts";
 
@@ -1299,14 +1300,20 @@ export function calculateCost(model: AnyModel, usage: Usage): Usage["cost"] {
 	return usage.cost;
 }
 
-const EXTENDED_THINKING_LEVELS: ModelThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+export const DEFAULT_PERSISTENT_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 
 export function getSupportedThinkingLevels<TApi extends Api>(model: Model<TApi>): ModelThinkingLevel[] {
 	if (!model.reasoning) return ["off"];
 
-	return EXTENDED_THINKING_LEVELS.filter((level) => {
+	return MODEL_THINKING_LEVELS.filter((level) => {
 		const mapped = model.thinkingLevelMap?.[level];
-		if (mapped === null) return false;
+		if (level === "persistent") {
+			return (
+				mapped === "persistent" &&
+				(model.api === "openai-responses" || model.api === "openai-codex-responses" || model.api === "pi-virtual")
+			);
+		}
+		if (mapped === null || mapped === "persistent") return false;
 		if (level === "xhigh" || level === "max") return mapped !== undefined;
 		return true;
 	});
@@ -1319,18 +1326,19 @@ export function clampThinkingLevel<TApi extends Api>(
 	const availableLevels = getSupportedThinkingLevels(model);
 	if (availableLevels.includes(level)) return level;
 
-	const requestedIndex = EXTENDED_THINKING_LEVELS.indexOf(level);
-	if (requestedIndex === -1) return availableLevels[0] ?? "off";
+	const requestedIndex = MODEL_THINKING_LEVELS.indexOf(level);
 
-	for (let i = requestedIndex; i < EXTENDED_THINKING_LEVELS.length; i++) {
-		const candidate = EXTENDED_THINKING_LEVELS[i];
+	// Persistent is a separate opt-in mode, never the next rung above max.
+	for (let i = requestedIndex + 1; i < MODEL_THINKING_LEVELS.length; i++) {
+		const candidate = MODEL_THINKING_LEVELS[i];
+		if (candidate === "persistent") continue;
 		if (availableLevels.includes(candidate)) return candidate;
 	}
 	for (let i = requestedIndex - 1; i >= 0; i--) {
-		const candidate = EXTENDED_THINKING_LEVELS[i];
+		const candidate = MODEL_THINKING_LEVELS[i];
 		if (availableLevels.includes(candidate)) return candidate;
 	}
-	return availableLevels[0] ?? "off";
+	return "off";
 }
 
 /**

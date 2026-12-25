@@ -682,14 +682,16 @@ export class AgentSession {
 		env?: Record<string, string>;
 		thinkingLevel: ThinkingLevel;
 	}> {
+		// A summary is a separate request, not another opt-in to hours of reasoning.
+		const summaryLevel = this.thinkingLevel === "persistent" ? DEFAULT_THINKING_LEVEL : this.thinkingLevel;
 		// Route a virtual model first: summaries size their input and output from the model they get.
 		const { model, thinkingLevel } = isVirtualModel(selectedModel)
 			? await this._modelRuntime.resolveModel(selectedModel, convertToLlm(this.messages), {
 					reason: "direct",
-					thinkingLevel: this.thinkingLevel,
+					thinkingLevel: summaryLevel,
 					signal,
 				})
-			: { model: selectedModel, thinkingLevel: this.thinkingLevel };
+			: { model: selectedModel, thinkingLevel: summaryLevel };
 		if (this.agent.streamFunction === streamSimple) {
 			return { ...(await this._getRequiredRequestAuth(model, signal)), thinkingLevel };
 		}
@@ -2961,8 +2963,9 @@ export class AgentSession {
 	cycleThinkingLevel(options: ModelMutationOptions = {}): ThinkingLevel | undefined {
 		if (!this.supportsThinking()) return undefined;
 
-		const levels = this.getAvailableThinkingLevels();
-		const currentIndex = levels.indexOf(this.thinkingLevel);
+		const levels = this.getAvailableThinkingLevels().filter((level) => level !== "persistent");
+		if (levels.length === 0) return undefined;
+		const currentIndex = this.thinkingLevel === "persistent" ? -1 : levels.indexOf(this.thinkingLevel);
 		const nextIndex = (currentIndex + 1) % levels.length;
 		const nextLevel = levels[nextIndex];
 
@@ -3063,7 +3066,7 @@ export class AgentSession {
 		// the conversation. Both manual and automatic paths route through here, so the context is
 		// built in one place.
 		const cacheSafeContext = await this._buildCacheSafeCompactionContext(signal);
-		// The summary keeps the session's thinking level (a virtual model's router picks its own).
+		// The summary keeps ordinary session levels (a virtual model's router picks its own).
 		// Forcing "off" here was a workaround for summaries failing with "length" when thinking
 		// used up the 0.8 × reserveTokens cap; summaries no longer have that cap. Keeping the
 		// level also keeps the cache-safe request's thinking settings identical to the turn that
@@ -3359,10 +3362,9 @@ export class AgentSession {
 		const recoverableLength =
 			sameModel && assistantIsProjected && isRecoverableLength(assistantMessage, messageModel.maxTokens);
 		if (contextOverflow || recoverableLength) {
-			const willRetry = assistantMessage.stopReason !== "stop";
+			const willRetry = assistantMessage.stopReason !== "stop" && assistantMessage.thinkingLevel !== "persistent";
 
-			// Case 2: the response completed successfully. Compact, but do not retry because
-			// agent.continue() cannot continue from a completed assistant response.
+			// Compact without replaying completed responses or costly persistent requests.
 			if (!willRetry) {
 				return await this._runAutoCompaction("overflow", false);
 			}
@@ -4077,6 +4079,8 @@ export class AgentSession {
 	 * Context overflow errors are NOT retryable (handled by compaction instead).
 	 */
 	private _isRetryableError(message: AssistantMessage): boolean {
+		// A dropped stream may still have a long-running subscription request behind it.
+		if (message.thinkingLevel === "persistent") return false;
 		// Context overflow is handled by compaction, not retry.
 		if (isContextOverflow(message, (this._modelForMessage(message) ?? this.model)?.contextWindow ?? 0)) return false;
 		return isRetryableAssistantError(message);

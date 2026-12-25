@@ -94,7 +94,7 @@
                   },
                   "thinkingLevelMap": {
                     "$ref": "#/$defs/ThinkingLevelMap",
-                    "description": "Provider value sent for each thinking level. null marks a level unsupported. Levels the model does not map use the provider's default value through high; xhigh and max are unsupported."
+                    "description": "Provider value sent for each thinking level. null marks a level unsupported. Levels through high use the provider default when omitted. xhigh, max and persistent require a declaration. Only explicit selections can use persistent."
                   },
                   "input": {
                     "type": "array",
@@ -181,6 +181,12 @@
                         "patternProperties": {
                           "^.*$": {}
                         }
+                      },
+                      "persistent": {
+                        "type": "object",
+                        "patternProperties": {
+                          "^.*$": {}
+                        }
                       }
                     },
                     "description": "samplingParams per thinking level, merged over samplingParams."
@@ -218,7 +224,7 @@
                     },
                     "thinkingLevelMap": {
                       "$ref": "#/$defs/ThinkingLevelMap",
-                      "description": "Provider value sent for each thinking level. null marks a level unsupported. Levels the model does not map use the provider's default value through high; xhigh and max are unsupported."
+                      "description": "Provider value sent for each thinking level. null marks a level unsupported. Levels through high use the provider default when omitted. xhigh, max and persistent require a declaration. Only explicit selections can use persistent."
                     },
                     "input": {
                       "type": "array",
@@ -350,6 +356,12 @@
                           }
                         },
                         "max": {
+                          "type": "object",
+                          "patternProperties": {
+                            "^.*$": {}
+                          }
+                        },
+                        "persistent": {
                           "type": "object",
                           "patternProperties": {
                             "^.*$": {}
@@ -1242,6 +1254,18 @@
           "anyOf": [
             {
               "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "persistent": {
+          "anyOf": [
+            {
+              "enum": [
+                "persistent"
+              ]
             },
             {
               "type": "null"

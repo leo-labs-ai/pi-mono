@@ -216,7 +216,7 @@ const agent = new Agent({
   initialState: {
     systemPrompt: string,
     model: Model<any>,
-    thinkingLevel: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max",
+    thinkingLevel: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "persistent",
     tools: AgentTool<any>[],
     messages: AgentMessage[],
   },

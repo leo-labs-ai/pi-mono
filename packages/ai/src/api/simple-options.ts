@@ -89,13 +89,22 @@ export const DEFAULT_THINKING_BUDGETS: ThinkingBudgets = {
 	high: 16384,
 };
 
-export function clampReasoning(effort: ThinkingLevel | undefined): Exclude<ThinkingLevel, "xhigh" | "max"> | undefined {
-	return effort === "xhigh" || effort === "max" ? "high" : effort;
+/** Providers without persistent reasoning can still accept their normal maximum effort. */
+export function clampReasoning(
+	effort: ModelThinkingLevel | undefined,
+): Exclude<ThinkingLevel, "persistent"> | undefined {
+	if (effort === "off") return undefined;
+	return effort === "persistent" ? "max" : effort;
+}
+
+/** Token budgets have no separate tiers above high. */
+export function thinkingBudgetLevel(level: ThinkingLevel): keyof ThinkingBudgets {
+	return level === "xhigh" || level === "max" || level === "persistent" ? "high" : level;
 }
 
 export function thinkingBudgetForLevel(reasoningLevel: ThinkingLevel, customBudgets?: ThinkingBudgets): number {
 	const budgets = { ...DEFAULT_THINKING_BUDGETS, ...customBudgets };
-	const level = clampReasoning(reasoningLevel)!;
+	const level = thinkingBudgetLevel(reasoningLevel);
 	return budgets[level]!;
 }
 

@@ -31,6 +31,7 @@ import { getIdentityHeaders } from "../utils/identity.ts";
 import { getProviderEnvValue } from "../utils/provider-env.ts";
 import { ToolCallArgumentsStream } from "../utils/streaming-json.ts";
 import { ownedSlice } from "../utils/text.ts";
+import { clampReasoning } from "./simple-options.ts";
 
 export interface PiMessagesOptions extends StreamOptions {
 	reasoning?: ThinkingLevel;
@@ -396,7 +397,7 @@ export const stream: StreamFunction<"pi-messages", PiMessagesOptions> = (
 				options: {
 					temperature: options?.temperature,
 					maxTokens: options?.maxTokens,
-					reasoning: options?.reasoning,
+					reasoning: clampReasoning(options?.reasoning),
 					cacheRetention: resolveCacheRetention(options?.cacheRetention, options?.env),
 					sessionId: options?.sessionId,
 					toolChoice: options?.toolChoice,

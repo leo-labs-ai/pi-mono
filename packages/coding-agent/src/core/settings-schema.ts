@@ -481,6 +481,12 @@ export const SettingsSchema = Type.Object(
 				description: 'HTTP header or body idle timeout in milliseconds; 0 or "disabled" disables it.',
 			}),
 		),
+		persistentTimeoutMs: Type.Optional(
+			timeoutSetting({
+				description:
+					'Request and idle timeout in milliseconds for persistent reasoning only. Defaults to 24 hours. Use 0 or "disabled" to disable.',
+			}),
+		),
 		cacheWarming: Type.Optional(
 			Type.Union([Type.Literal("off"), Type.Literal("streaming"), Type.Literal("idle")], {
 				description:

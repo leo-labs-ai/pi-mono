@@ -23,6 +23,7 @@ import {
 	type Provider,
 	type ThinkingLevelMap,
 } from "@leo-labs-ai/pi-ai";
+import { MODEL_THINKING_LEVELS } from "@leo-labs-ai/pi-ai/utils/model-operations";
 import type { SessionEntry } from "./session-manager.ts";
 
 /** API id of virtual catalog entries. Requests for it fail unless routed first. */
@@ -37,8 +38,6 @@ export interface VirtualModelStateData<TState = unknown> {
 	modelId: string;
 	state: TState;
 }
-
-const THINKING_LEVELS: readonly ModelThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 /**
  * Why a request is being routed.
@@ -169,8 +168,9 @@ export function getVirtualModelState(branch: readonly SessionEntry[], provider: 
 /** Build the catalog entry of a virtual model. */
 export function createVirtualModel(definition: Omit<VirtualModelDefinition, "route">): Model<Api> {
 	const levels = definition.thinkingLevels ?? ["off"];
-	const thinkingLevelMap: ThinkingLevelMap = {};
-	for (const level of THINKING_LEVELS) thinkingLevelMap[level] = levels.includes(level) ? level : null;
+	const thinkingLevelMap: ThinkingLevelMap = Object.fromEntries(
+		MODEL_THINKING_LEVELS.map((level) => [level, levels.includes(level) ? level : null]),
+	);
 	return {
 		id: definition.id,
 		name: definition.name,

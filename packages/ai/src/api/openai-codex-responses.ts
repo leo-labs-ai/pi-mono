@@ -16,6 +16,7 @@ import type {
 	SimpleStreamOptions,
 	StreamFunction,
 	StreamOptions,
+	ThinkingLevel,
 	TranscriptContext,
 	Usage,
 } from "../types.ts";
@@ -47,7 +48,9 @@ import {
 	convertResponsesMessages,
 	convertResponsesTools,
 	getResponsesToolSupport,
+	mapResponsesEffort,
 	processResponsesStream,
+	resolvePersistentOptions,
 } from "./openai-responses-shared.ts";
 import { buildBaseOptions } from "./simple-options.ts";
 
@@ -83,7 +86,7 @@ const CODEX_RESPONSE_STATUSES = new Set<CodexResponseStatus>([
 // ============================================================================
 
 export interface OpenAICodexResponsesOptions extends StreamOptions {
-	reasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+	reasoningEffort?: "none" | ThinkingLevel;
 	reasoningSummary?: "auto" | "concise" | "detailed" | "off" | "on" | null;
 	serviceTier?: ResponseCreateParamsStreaming["service_tier"];
 	textVerbosity?: "low" | "medium" | "high";
@@ -264,8 +267,9 @@ function compressRequestBodyZstd(bodyJson: string): Uint8Array<ArrayBuffer> | nu
 export const stream: StreamFunction<"openai-codex-responses", OpenAICodexResponsesOptions> = (
 	model: Model<"openai-codex-responses">,
 	context: TranscriptContext,
-	options?: OpenAICodexResponsesOptions,
+	requestOptions?: OpenAICodexResponsesOptions,
 ): AssistantMessageEventStream => {
+	const options = resolvePersistentOptions(model, requestOptions);
 	const stream = new AssistantMessageEventStream();
 	const normalizedContext = resolveTranscript(context, model.compat?.supportsMidConvoSystemMessages);
 
@@ -349,11 +353,11 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 			}
 
 			if (transport !== "sse" && !websocketDisabledForSession) {
-				let websocketStarted = false;
 				let retriedWebSocketConnectionLimit = false;
 				let retriedMissingWebSocketContinuation = false;
 				while (true) {
-					websocketStarted = false;
+					let submitted = false;
+					let websocketStarted = false;
 					try {
 						await processWebSocketStream(
 							resolveCodexWebSocketUrl(model.baseUrl),
@@ -362,6 +366,9 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 							output,
 							stream,
 							model,
+							() => {
+								submitted = true;
+							},
 							() => {
 								websocketStarted = true;
 								if (!startEmitted) {
@@ -392,6 +399,10 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 						const aborted = options?.signal?.aborted;
 						const connectionLimitBeforeStart = !websocketStarted && isWebSocketConnectionLimitReachedError(error);
 						const previousResponseNotFound = isPreviousResponseNotFoundError(error);
+						// After send, even a silent disconnect can leave a costly turn running. Only recover an explicit rejection.
+						if (options?.reasoningEffort === "persistent" && submitted) {
+							if (output.responseId || !(connectionLimitBeforeStart || previousResponseNotFound)) throw error;
+						}
 						if (!aborted && previousResponseNotFound && !retriedMissingWebSocketContinuation) {
 							retriedMissingWebSocketContinuation = true;
 							continue;
@@ -664,11 +675,9 @@ function buildRequestBody(
 
 	if (options?.reasoningEffort !== undefined) {
 		const effort =
-			options.reasoningEffort === "none"
-				? model.thinkingLevelMap?.off === undefined
-					? "none"
-					: model.thinkingLevelMap.off
-				: (model.thinkingLevelMap?.[options.reasoningEffort] ?? options.reasoningEffort);
+			options.reasoningEffort === "none" && model.thinkingLevelMap?.off === null
+				? null
+				: mapResponsesEffort(model, options.reasoningEffort);
 		if (effort !== null) {
 			body.reasoning = {
 				effort: configurationUpdateEffort === undefined ? effort : CONFIGURATION_UPDATE_REQUEST_EFFORT,
@@ -676,7 +685,7 @@ function buildRequestBody(
 			};
 		}
 	} else if (model.reasoning && model.thinkingLevelMap?.off !== null) {
-		body.reasoning = { effort: model.thinkingLevelMap?.off ?? "none" };
+		body.reasoning = { effort: mapResponsesEffort(model, "none") };
 	}
 
 	return body;
@@ -692,8 +701,8 @@ function getConfigurationUpdateEffort(
 ): string | undefined {
 	if (model.compat?.supportsMidConvoEffort !== true) return undefined;
 	const level = options?.reasoningEffort;
-	if (level === undefined || level === "none") return undefined;
-	return model.thinkingLevelMap?.[level] ?? level;
+	if (level === undefined || level === "none" || level === "persistent") return undefined;
+	return mapResponsesEffort(model, level);
 }
 
 function getServiceTierCostMultiplier(
@@ -1597,6 +1606,7 @@ async function processWebSocketStream(
 	output: AssistantMessage,
 	stream: AssistantMessageEventStream,
 	model: Model<"openai-codex-responses">,
+	onSubmitted: () => void,
 	onStart: () => void,
 	idleTimeoutMs: number | undefined,
 	websocketConnectTimeoutMs: number | undefined,
@@ -1640,6 +1650,7 @@ async function processWebSocketStream(
 	}
 	try {
 		socket.send(JSON.stringify({ type: "response.create", ...requestBody }));
+		onSubmitted();
 		await processResponsesStream(
 			startWebSocketOutputOnFirstEvent(
 				mapCodexEvents(
