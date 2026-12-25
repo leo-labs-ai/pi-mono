@@ -159,6 +159,21 @@ describe("Anthropic thinking disable payload", () => {
 		expect(payload.messages.some((message) => message.output_config !== undefined)).toBe(false);
 	});
 
+	it("never turns thinking off for Claude 5.6 on any provider", async () => {
+		const models = [
+			getModel("cloudflare-ai-gateway", "claude-opus-5-6"),
+			getModel("cloudflare-ai-gateway", "claude-sonnet-5-6"),
+			getModel("vercel-ai-gateway", "anthropic/claude-opus-5.6"),
+			getModel("vercel-ai-gateway", "anthropic/claude-sonnet-5.6"),
+			getModel("github-copilot", "claude-sonnet-5.6"),
+		];
+		for (const model of models) {
+			expect(model.thinkingLevelMap?.off, `${model.provider}/${model.id}`).toBeNull();
+			const payload = await capturePayload(model);
+			expect(["disabled", "between_tools"]).not.toContain(payload.thinking?.type);
+		}
+	});
+
 	it("uses between_tools without temperature on the Cloudflare Anthropic passthrough", async () => {
 		const payload = await capturePayload(getModel("cloudflare-ai-gateway", "claude-sonnet-5-5"), { temperature: 0 });
 		expect(payload.thinking).toEqual({ type: "between_tools" });

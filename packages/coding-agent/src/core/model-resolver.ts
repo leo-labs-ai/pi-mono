@@ -18,9 +18,9 @@ import type { ModelRuntime } from "./model-runtime.ts";
 
 /** Default chat model IDs for providers with built-in chat models. */
 export const defaultModelPerProvider: Partial<Record<KnownProvider, string>> = {
-	"amazon-bedrock": "us.anthropic.claude-opus-5-5",
+	"amazon-bedrock": "us.anthropic.claude-opus-5-6",
 	"ant-ling": "Ring-2.6-1T",
-	anthropic: "claude-opus-5-5",
+	anthropic: "claude-opus-5-6",
 	openai: "gpt-6.2-sol",
 	azure: "gpt-6.2-sol",
 	"openai-codex": "gpt-6.2-sol",

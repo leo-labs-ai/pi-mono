@@ -108,6 +108,8 @@ export function applyClaudeFamilyRules(model: ChatModel): void {
 	if (idIncludesAny(model.id, MAX_EFFORT_ONLY)) mergeThinking(model, { max: "max" });
 	if (idIncludesAny(model.id, XHIGH_AND_MAX_EFFORT)) mergeThinking(model, { xhigh: "xhigh", max: "max" });
 	if (model.id.includes("fable-5")) mergeThinking(model, { off: null, xhigh: "xhigh", max: "max" });
+	// Opus and Sonnet 5.6 reject both `disabled` and `between_tools` thinking on every provider.
+	if (/(?:opus|sonnet)-5[.-]6/.test(model.id)) mergeThinking(model, { off: null });
 	if (model.api !== "anthropic-messages") return;
 	const messagesModel = model as Model<"anthropic-messages">;
 	if (isClaudeLatestAlias(model.id) || idIncludesAny(model.id, ADAPTIVE_THINKING)) {

@@ -9,6 +9,8 @@ This package's release notes are split:
 
 ## Unreleased
 
+- Default models: `anthropic` defaults to `claude-opus-5-6` and `amazon-bedrock` to `us.anthropic.claude-opus-5-6` (was Claude Opus 5.5). Claude Opus 5.5 stays in the catalog.
+
 - Default models: `openai`, `azure`, `openai-codex` and `github-copilot` default to `gpt-6.2-sol` (was `gpt-6.1-sol`); `openrouter`, `moonshotai`, `moonshotai-cn`, `huggingface` and `opencode` default to Kimi K3 (was Kimi K2.7 Code); `cloudflare-workers-ai` and `cloudflare-ai-gateway` default to GLM-5.3, because Workers AI does not serve Kimi K3. Kimi K2.7 Code and GPT-6.1 Sol stay in the catalog.
 
 - Experimental opt-in async Code Mode (`settings.codemode.async`, `PI_EXPERIMENTAL_ASYNC_CODEMODE=1`, default off): scripts may detach via line-1 `// @options: {"async": true}` or `{"detach_after_ms": N}` and continue running while the user sends follow-up messages, delivering completion once as a trailing follow-up custom message (`codemode-async-result`) with bounded concurrency/timeouts, detached permission/capability guards, and byte-identical `systemPrompt`/`tools[]` prefixes.
