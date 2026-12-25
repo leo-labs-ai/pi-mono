@@ -159,17 +159,19 @@ describe("Anthropic thinking disable payload", () => {
 		expect(payload.messages.some((message) => message.output_config !== undefined)).toBe(false);
 	});
 
-	it.each([
-		["cloudflare-ai-gateway", "claude-opus-5-6"],
-		["cloudflare-ai-gateway", "claude-sonnet-5-6"],
-		["vercel-ai-gateway", "anthropic/claude-opus-5.6"],
-		["vercel-ai-gateway", "anthropic/claude-sonnet-5.6"],
-		["github-copilot", "claude-sonnet-5.6"],
-	] as const)("never turns thinking off for %s/%s", async (provider, id) => {
-		const model = getModel(provider, id);
-		expect(model.thinkingLevelMap?.off).toBeNull();
-		const payload = await capturePayload(model);
-		expect(["disabled", "between_tools"]).not.toContain(payload.thinking?.type);
+	it("never turns thinking off for Claude 5.6 on any provider", async () => {
+		const models = [
+			getModel("cloudflare-ai-gateway", "claude-opus-5-6"),
+			getModel("cloudflare-ai-gateway", "claude-sonnet-5-6"),
+			getModel("vercel-ai-gateway", "anthropic/claude-opus-5.6"),
+			getModel("vercel-ai-gateway", "anthropic/claude-sonnet-5.6"),
+			getModel("github-copilot", "claude-sonnet-5.6"),
+		];
+		for (const model of models) {
+			expect(model.thinkingLevelMap?.off, `${model.provider}/${model.id}`).toBeNull();
+			const payload = await capturePayload(model);
+			expect(["disabled", "between_tools"]).not.toContain(payload.thinking?.type);
+		}
 	});
 
 	it("uses between_tools without temperature on the Cloudflare Anthropic passthrough", async () => {
