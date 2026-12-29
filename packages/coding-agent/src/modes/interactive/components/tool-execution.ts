@@ -345,12 +345,17 @@ export class ToolExecutionComponent extends Container {
 		const call = this.callRendererComponent;
 		const result = this.resultRendererComponent;
 		if (call && (call.handleMouse || call.constructor !== Text)) return;
-		if (result && !(result instanceof ShellResult) && (result.handleMouse || result.constructor !== Text)) return;
+		const shell = result instanceof ShellResult;
+		if (shell && !result.canInline()) return;
+		if (result && !shell && (result.handleMouse || result.constructor !== Text)) return;
 
 		const innerWidth = width - 2 * this.outputPad;
 		if (innerWidth < 1) return;
 		const [callRegion, resultRegion] = this.contentBox.children;
-		const header = callRegion?.render(innerWidth) ?? [formatToolCallWithArgs(this.toolName, this.args, theme, false)];
+		// Without a definition, the normal view shows the full JSON. Measure all arguments before compacting.
+		const header = callRegion?.render(innerWidth) ?? [
+			formatToolCallWithArgs(this.toolName, this.args, theme, false, Infinity),
+		];
 		if (header.length !== 1) return;
 		let title = header[0].trimEnd();
 		if ((this.toolName === "bash" || this.toolName === "powershell") && /^(\$|PS>) /.test(stripAnsi(title))) {
@@ -358,21 +363,16 @@ export class ToolExecutionComponent extends Container {
 		}
 
 		const parts = [title];
-		if (result instanceof ShellResult) {
-			if (!result.inlineParts) return;
-			parts.push(...result.inlineParts);
-		} else {
-			const lines = this.hasRendererDefinition()
-				? (resultRegion?.render(innerWidth) ?? [])
-				: this.getTextOutput().split("\n");
-			for (const line of lines) {
-				if (!stripAnsi(line).trim()) continue;
-				if (this.isPartial || parts.length > 1) return;
-				parts.push(line.trimEnd());
-			}
-			if (!this.isPartial && this.result?.durationMs !== undefined) {
-				parts.push(theme.fg("muted", formatToolDuration(this.result.durationMs)));
-			}
+		const lines = this.hasRendererDefinition()
+			? (resultRegion?.render(innerWidth) ?? [])
+			: this.getTextOutput().split("\n");
+		for (const line of lines) {
+			if (!stripAnsi(line).trim()) continue;
+			if (!shell && (this.isPartial || parts.length > 1)) return;
+			parts.push(line.trimEnd());
+		}
+		if (!shell && !this.isPartial && this.result?.durationMs !== undefined) {
+			parts.push(theme.fg("muted", formatToolDuration(this.result.durationMs)));
 		}
 		const mark = this.isPartial ? theme.fg("warning", "•") : theme.fg("success", "✓");
 		const text = `${mark} ${parts.join(theme.fg("dim", " · "))}`.replace(/\t/g, "   ");

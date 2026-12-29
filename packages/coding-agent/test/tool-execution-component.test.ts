@@ -1,5 +1,6 @@
 import { join, resolve } from "node:path";
 import {
+	Container,
 	MouseRegion,
 	resetCapabilitiesCache,
 	setCapabilities,
@@ -44,6 +45,23 @@ function createFakeTui(): TUI {
 	} as unknown as TUI;
 }
 
+function clickRow(y: number, width: number, height: number): TuiMouseEvent {
+	return {
+		type: "click",
+		button: "left",
+		x: 2,
+		y,
+		screenX: 2,
+		screenY: y,
+		width,
+		height,
+		shift: false,
+		alt: false,
+		ctrl: false,
+		clickCount: 1,
+	};
+}
+
 // #436: count every terminal row, including blank lines from the shell.
 describe("compact tool rows", () => {
 	beforeAll(() => initTheme("dark"));
@@ -78,6 +96,36 @@ describe("compact tool rows", () => {
 		expect(rows(bash)).toEqual(["", "", "$ echo ok", "", "ok", "", "Took 0.5s", ""]);
 		bash.setExpanded(false);
 		expect(rows(bash)).toEqual(["✓ bash $ echo ok · ok · Took 0.5s"]);
+	});
+
+	test.each(["append", "replace"])("keeps a decorated shell warning clickable (%s)", (action) => {
+		const bash = withBuiltInRenderers("bash", undefined)!;
+		const onWarning = vi.fn(() => ({ handled: true }));
+		const tool = new ToolExecutionComponent(
+			"bash",
+			"id",
+			{ command: "test-command" },
+			{},
+			{
+				...bash,
+				renderResult: (...args) => {
+					const result = bash.renderResult!(...args);
+					if (!(result instanceof Container)) throw new Error("Expected a shell container");
+					if (action === "replace") result.clear();
+					result.addChild(new MouseRegion(new Text("Review warning", 0, 0), onWarning));
+					return result;
+				},
+			},
+			createFakeTui(),
+			".",
+		);
+		tool.updateResult({ content: [{ type: "text", text: "original" }], isError: false, durationMs: 200 });
+		const lines = rows(tool);
+		const body = action === "append" ? ["original", "Took 0.2s"] : [];
+		expect(lines.filter(Boolean)).toEqual(["$ test-command", ...body, "Review warning"]);
+		tool.handleMouse(clickRow(lines.indexOf("Review warning"), 80, lines.length));
+		expect(onWarning).toHaveBeenCalledOnce();
+		expect(tool.isExpanded()).toBe(false);
 	});
 
 	test("updates a pending row, opens streamed output and collapses the short final result", () => {
@@ -125,6 +173,13 @@ describe("compact tool rows", () => {
 		tool.setExpanded(false);
 		tool.updateResult({ content: [{ type: "text", text: "42\n43" }], isError: false });
 		expect(rows(tool)).toEqual(expect.arrayContaining(["42", "43"]));
+	});
+
+	test("keeps the filename when a missing definition's full path fits", () => {
+		const path = `${"p".repeat(100)}/file.txt`;
+		const tool = compactTool("lookup", { path });
+		tool.updateResult({ content: [{ type: "text", text: "ok" }], isError: false });
+		expect(rows(tool, 160)).toEqual([`✓ lookup path="${path}" · ok`]);
 	});
 
 	test("uses the fallback when a renderer fails and never collapses a tool error", () => {
@@ -772,20 +827,7 @@ describe("ToolExecutionComponent parity", () => {
 		const lines = component.render(width);
 		const resultRow = lines.findIndex((line) => stripAnsi(line).includes("notes.txt"));
 		expect(resultRow).toBeGreaterThanOrEqual(0);
-		const event: TuiMouseEvent = {
-			type: "click",
-			button: "left",
-			x: 2,
-			y: resultRow,
-			screenX: 2,
-			screenY: resultRow,
-			width,
-			height: lines.length,
-			shift: false,
-			alt: false,
-			ctrl: false,
-			clickCount: 1,
-		};
+		const event = clickRow(resultRow, width, lines.length);
 		expect(component.handleMouse(event)?.handled).toBe(true);
 		expect(stripAnsi(component.render(width).join("\n"))).toContain("hidden content");
 	});

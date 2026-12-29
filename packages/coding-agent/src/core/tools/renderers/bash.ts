@@ -6,7 +6,7 @@
  * tool definition, so the tool's public shape is unchanged.
  */
 
-import { Container, Spacer, Text } from "@leo-labs-ai/pi-tui";
+import { type Component, Container, Spacer, Text } from "@leo-labs-ai/pi-tui";
 import { keyHint } from "../../../modes/interactive/components/keybinding-hints.ts";
 import { VisualLinePreview } from "../../../modes/interactive/components/visual-truncate.ts";
 import { theme } from "../../../modes/interactive/theme/theme.ts";
@@ -25,9 +25,21 @@ function formatShellCall(args: { command?: string; timeout?: number } | undefine
 	return theme.fg("toolTitle", theme.bold(`${prompt} ${commandDisplay}`)) + timeoutSuffix;
 }
 
-/** A shell timer is metadata, not a second line of command output. */
+/** Only the shell's own short output and timer can share the command row. */
 export class ShellResult extends Container {
-	inlineParts?: string[];
+	inlineChildren?: readonly Component[];
+
+	canInline(): boolean {
+		// A renderer wrapping next() can add, remove or replace children before returning this container.
+		const original = this.inlineChildren;
+		return (
+			original !== undefined &&
+			this.render === Container.prototype.render &&
+			this.handleMouse === Container.prototype.handleMouse &&
+			this.children.length === original.length &&
+			this.children.every((child, index) => child === original[index] && !child.handleMouse)
+		);
+	}
 }
 
 function rebuildBashResultRenderComponent(
@@ -41,7 +53,6 @@ function rebuildBashResultRenderComponent(
 	timerText: string | undefined,
 ): void {
 	component.clear();
-	component.inlineParts = undefined;
 
 	let output = getTextOutput(result as any, showImages).trim();
 	const truncation = result.details?.truncation;
@@ -53,17 +64,11 @@ function rebuildBashResultRenderComponent(
 		}
 	}
 
-	const hasBody = output && (options.isPartial || output.includes("\n"));
-	if (!options.expanded && !hasBody && !truncation?.truncated && !fullOutputPath) {
-		component.inlineParts = [];
-	}
-
 	if (output) {
 		const styledOutput = output
 			.split("\n")
 			.map((line) => theme.fg("toolOutput", line))
 			.join("\n");
-		component.inlineParts?.push(styledOutput);
 
 		if (options.expanded) {
 			component.addChild(new Text(`\n${styledOutput}`, 0, 0));
@@ -99,11 +104,13 @@ function rebuildBashResultRenderComponent(
 		component.addChild(new Text(`\n${theme.fg("warning", `[${warnings.join(". ")}]`)}`, 0, 0));
 	}
 
-	if (timerText) {
-		const timer = theme.fg("muted", timerText);
-		component.inlineParts?.push(timer);
-		component.addChild(new Text(`\n${timer}`, 0, 0));
-	}
+	if (timerText) component.addChild(new Text(`\n${theme.fg("muted", timerText)}`, 0, 0));
+
+	const hasBody = output && (options.isPartial || output.includes("\n"));
+	component.inlineChildren =
+		!options.expanded && !hasBody && !truncation?.truncated && !fullOutputPath
+			? component.children.slice()
+			: undefined;
 }
 
 /** Shell renderers are shared by bash and powershell, which differ only in the prompt they display. */
