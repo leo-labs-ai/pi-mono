@@ -124,12 +124,12 @@ export async function copyToClipboard(text: string): Promise<void> {
 		if (env.WT_SESSION) osc52Emitted = emitOsc52(text);
 		copied = osc52Emitted || (await copyViaWindowsClipboard(text));
 	}
-	// OSC 52 cannot be verified, so a desktop session with a display reports the failure
-	// instead (#9618). Without a display the terminal is the only clipboard route (containers,
-	// WSL without WSLg), and remote sessions always emit it to reach the client clipboard.
+	// OSC 52 has no acknowledgement (#9618). Only fall back locally without a display
+	// or in Rex, which accepts clipboard writes even when Pi cannot access the Mac pasteboard.
 	const headless = p === "linux" && !env.DISPLAY && !env.WAYLAND_DISPLAY && !env.TERMUX_VERSION;
+	const rex = p === "darwin" && env.TERM_PROGRAM?.toLowerCase() === "rex" && process.stdout.isTTY;
 	let oversized = false;
-	if (!osc52Emitted && (isRemoteSession(env) || (!copied && headless))) {
+	if (!osc52Emitted && (isRemoteSession(env) || (!copied && (headless || rex)))) {
 		if (emitOsc52(text)) copied = true;
 		else oversized = true;
 	}

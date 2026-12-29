@@ -9,6 +9,8 @@ This package's release notes are split:
 
 ## Unreleased
 
+- Fix: in a local Rex terminal on macOS, Pi now asks Rex to copy the text via OSC 52 if both the native clipboard and `pbcopy` fail. If a writer reports success but the clipboard stays unchanged, set `PI_CLIPBOARD_OSC52=1` to send the text to the terminal on every copy ([#656](https://github.com/leo-labs-ai/pi-mono/issues/656)).
+
 - Fix: `/mcp` now shows a recognized network code or transport reason in the server list and details when a connection fails ([#729](https://github.com/leo-labs-ai/pi-mono/issues/729)).
 
 - Default models: `anthropic` defaults to `claude-opus-5-6` and `amazon-bedrock` to `us.anthropic.claude-opus-5-6` (was Claude Opus 5.5). Claude Opus 5.5 stays in the catalog.
