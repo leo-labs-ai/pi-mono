@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import type { WriteStream } from "node:fs";
 import { open } from "node:fs/promises";
 import { createOutputFileStream } from "../../utils/output-files.ts";
@@ -53,6 +54,7 @@ export class OutputAccumulator {
 
 	private tempFilePath: string | undefined;
 	private tempFileStream: WriteStream | undefined;
+	private writeError: Error | undefined;
 
 	constructor(options: OutputAccumulatorOptions = {}) {
 		this.maxLines = options.maxLines ?? DEFAULT_MAX_LINES;
@@ -118,7 +120,16 @@ export class OutputAccumulator {
 		};
 	}
 
+	/** Flush buffered bytes into the same private log that will receive future output. */
+	async persist(): Promise<string> {
+		this.ensureTempFile();
+		if (this.writeError) throw this.writeError;
+		if (this.tempFileStream?.pending) await once(this.tempFileStream, "open");
+		return this.tempFilePath!;
+	}
+
 	async closeTempFile(): Promise<void> {
+		if (this.writeError) throw this.writeError;
 		if (!this.tempFileStream) {
 			return;
 		}
@@ -249,6 +260,10 @@ export class OutputAccumulator {
 		const { path, stream } = createOutputFileStream(this.tempFilePrefix, ".log");
 		this.tempFilePath = path;
 		this.tempFileStream = stream;
+		// Open/write can fail well before the command exits and closeTempFile starts listening.
+		stream.on("error", (error) => {
+			this.writeError = error;
+		});
 		for (const chunk of this.rawChunks) {
 			this.tempFileStream.write(chunk);
 		}

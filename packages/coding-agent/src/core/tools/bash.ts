@@ -290,6 +290,8 @@ export interface ShellToolConfig {
 	promptSnippet: string;
 	promptGuidelines?: readonly string[];
 	tempFilePrefix: string;
+	/** Allow a session owner to persist an in-flight call without copying its output. */
+	createOutput?: () => OutputAccumulator;
 }
 
 export function createShellToolDefinition(
@@ -327,7 +329,7 @@ export function createShellToolDefinition(
 				ctx,
 				shellEnvironmentPolicy,
 			);
-			const output = new OutputAccumulator({ tempFilePrefix: config.tempFilePrefix });
+			const output = config.createOutput?.() ?? new OutputAccumulator({ tempFilePrefix: config.tempFilePrefix });
 			let acceptingOutput = true;
 			let updateTimer: NodeJS.Timeout | undefined;
 			let updateDirty = false;
@@ -474,7 +476,7 @@ export function createShellToolDefinition(
 	};
 }
 
-const bashToolConfig: ShellToolConfig = {
+export const bashToolConfig: ShellToolConfig = {
 	name: "bash",
 	label: "bash",
 	shellName: "bash",
