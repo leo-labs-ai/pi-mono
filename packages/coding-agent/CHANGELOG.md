@@ -9,6 +9,8 @@ This package's release notes are split:
 
 ## Unreleased
 
+- Fix: long `before_agent_start` messages now leave a preview and the path to the full text in the transcript. Set `PI_HOOK_CONTEXT_MAX_TOKENS` to change the default limit of 2,500 estimated tokens per message ([#612](https://github.com/leo-labs-ai/pi-mono/issues/612)).
+
 - Fix: `/mcp` now shows a recognized network code or transport reason in the server list and details when a connection fails ([#729](https://github.com/leo-labs-ai/pi-mono/issues/729)).
 
 - Default models: `anthropic` defaults to `claude-opus-5-6` and `amazon-bedrock` to `us.anthropic.claude-opus-5-6` (was Claude Opus 5.5). Claude Opus 5.5 stays in the catalog.

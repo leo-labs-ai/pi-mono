@@ -87,6 +87,7 @@ These variables are read by Pi itself:
 | `PI_TELEMETRY` | Override install/update telemetry and provider attribution headers: `1`/`true`/`yes` or `0`/`false`/`no` |
 | `PI_EXPERIMENTAL_ASYNC_CODEMODE` | Set to `1` to opt in to [experimental async scripts](codemode.md#experimental-async-scripts), or `0` to disable them even when enabled in settings. |
 | `PI_CODEMODE_MAX_WORKERS` | Override the [process-wide codemode worker limit](codemode.md#limits). Each worker's script may use up to 256 MB. Further scripts wait for a free worker. |
+| `PI_HOOK_CONTEXT_MAX_TOKENS` | Text budget per model-visible message returned by [`before_agent_start`](extensions.md#before_agent_start). Defaults to 2,500 estimated tokens (four characters each). Set a positive integer to override it. Pi saves longer text in a private temporary file and keeps the beginning, file path and end in the transcript. For very small budgets, the path takes precedence. If saving fails, the preview says so. Images and UI-only messages are unchanged. |
 | `PI_CACHE_RETENTION` | Set to `long` for extended provider prompt caching where supported |
 | `PI_SHARE_VIEWER_URL` | Override the base URL used by `/share` |
 | `PI_RADIUS_GATEWAY` | Override the Radius gateway origin used by `/bug` uploads |
