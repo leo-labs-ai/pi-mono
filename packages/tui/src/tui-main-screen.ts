@@ -351,15 +351,6 @@ export class TuiMainScreen extends TuiBase implements TUI {
 			return;
 		}
 
-		// Height changes normally need a full re-render to keep the visible viewport aligned,
-		// but Termux changes height when the software keyboard shows or hides.
-		// In that environment, a full redraw causes the entire history to replay on every toggle.
-		if (heightChanged && !isTermuxSession()) {
-			logRedraw(`terminal height changed (${this.previousHeight} -> ${height})`);
-			fullRender(true);
-			return;
-		}
-
 		// Content shrunk below the working area and no overlays - re-render to clear empty rows
 		// (overlays need the padding, so only do this when no overlays are active)
 		// Configurable via setClearOnShrink()
@@ -390,6 +381,27 @@ export class TuiMainScreen extends TuiBase implements TUI {
 				firstChanged = this.previousLines.length;
 			}
 			lastChanged = newLines.length - 1;
+		}
+		if (heightChanged && !isTermuxSession()) {
+			const cursorAtBottom = hardwareCursorRow === previousBufferLength - 1;
+			// With a full working area, the cursor gives us a stable row to paint from.
+			// Some terminals drop rows below it on shrink instead of scrolling them into view.
+			// On growth they can pad below it instead of pulling history back into view.
+			if (
+				firstChanged !== -1 ||
+				newLines.length !== previousBufferLength ||
+				hardwareCursorRow < prevViewportTop ||
+				(height > this.previousHeight && !cursorAtBottom) ||
+				newLines.some(isImageLine)
+			) {
+				logRedraw(`terminal height changed (${this.previousHeight} -> ${height})`);
+				fullRender(true);
+				return;
+			}
+			if (!cursorAtBottom) {
+				firstChanged = hardwareCursorRow;
+				lastChanged = newLines.length - 1;
+			}
 		}
 		if (firstChanged !== -1) {
 			const expandedRange = this.expandChangedRangeForKittyImages(firstChanged, lastChanged, newLines);

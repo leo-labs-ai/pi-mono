@@ -106,9 +106,12 @@ async function withEnv<T>(updates: Record<string, string | undefined>, run: () =
 	}
 }
 
+function getXterm(terminal: VirtualTerminal): XtermTerminalType {
+	return (terminal as unknown as { xterm: XtermTerminalType }).xterm;
+}
+
 function getCellItalic(terminal: VirtualTerminal, row: number, col: number): number {
-	const xterm = (terminal as unknown as { xterm: XtermTerminalType }).xterm;
-	const buffer = xterm.buffer.active;
+	const buffer = getXterm(terminal).buffer.active;
 	const line = buffer.getLine(buffer.viewportY + row);
 	assert.ok(line, `Missing buffer line at row ${row}`);
 	const cell = line.getCell(col);
@@ -559,30 +562,74 @@ describe("TUI Kitty image cleanup", () => {
 });
 
 describe("TUI resize handling", () => {
-	it("triggers full re-render when terminal height changes", async () => {
+	// Regression: leo-labs-ai/pi-mono#624.
+	it("keeps the scroll offset without clearing or replaying on a height-only resize", async (t) => {
 		await withEnv({ TERMUX_VERSION: undefined }, async () => {
-			const terminal = new VirtualTerminal(40, 10);
-			const tui: TUI = new TuiMainScreen(terminal);
+			const terminal = new LoggingVirtualTerminal(40, 26);
+			const tui = new TuiMainScreen(terminal);
+			t.after(() => tui.stop());
 			const component = new TestComponent();
+			component.lines = Array.from({ length: 100 }, (_, i) => `Line ${i}`);
 			tui.addChild(component);
-
-			component.lines = ["Line 0", "Line 1", "Line 2"];
 			tui.start();
 			await terminal.waitForRender();
 
-			const initialRedraws = tui.fullRedraws;
+			const xterm = getXterm(terminal);
+			xterm.scrollLines(-35);
+			const buffer = xterm.buffer.active;
+			assert.strictEqual(buffer.baseY - buffer.viewportY, 35);
+			terminal.clearWrites();
 
-			// Resize height
-			terminal.resize(40, 15);
+			for (const height of [23, 26]) {
+				terminal.resize(40, height);
+				await terminal.waitForRender();
+
+				const writes = terminal.getWrites();
+				assert.deepStrictEqual(
+					{
+						clearedScreen: writes.includes("\x1b[2J"),
+						clearedScrollback: writes.includes("\x1b[3J"),
+						replayedTranscript: writes.includes("Line 0"),
+						scrollOffset: buffer.baseY - buffer.viewportY,
+					},
+					{ clearedScreen: false, clearedScrollback: false, replayedTranscript: false, scrollOffset: 35 },
+				);
+				assert.deepStrictEqual(terminal.getViewport(), component.lines.slice(-height - 35, -35));
+			}
+
+			xterm.scrollToBottom();
+			component.lines = [...component.lines, "Next line"];
+			tui.requestRender();
+			await terminal.waitForRender();
+			assert.deepStrictEqual(terminal.getViewport(), component.lines.slice(-26));
+		});
+	});
+
+	it("repaints the footer when shrinking can trim rows below the cursor", async (t) => {
+		await withEnv({ TERMUX_VERSION: undefined }, async () => {
+			const terminal = new LoggingVirtualTerminal(40, 26);
+			const tui = new TuiMainScreen(terminal);
+			t.after(() => tui.stop());
+			const component = new TestComponent();
+			const lines = [...Array.from({ length: 97 }, (_, i) => `Line ${i}`), "> prompt", "Editor border", "Footer"];
+			component.lines = [...lines.slice(0, -3), `> ${CURSOR_MARKER}prompt`, ...lines.slice(-2)];
+			tui.addChild(component);
+			tui.start();
 			await terminal.waitForRender();
 
-			// Should have triggered a full redraw
-			assert.ok(tui.fullRedraws > initialRedraws, "Height change should trigger full redraw");
+			const xterm = getXterm(terminal);
+			xterm.scrollLines(-35);
+			terminal.clearWrites();
+			terminal.resize(40, 23);
+			const viewportTop = xterm.buffer.active.viewportY;
+			await terminal.waitForRender();
 
-			const viewport = terminal.getViewport();
-			assert.ok(viewport[0]?.includes("Line 0"), "Content preserved after height change");
-
-			tui.stop();
+			assert.doesNotMatch(terminal.getWrites(), /\x1b\[[23]J|Line 0/);
+			assert.strictEqual(xterm.buffer.active.viewportY, viewportTop, "painting must not move the reader's viewport");
+			assert.deepStrictEqual(terminal.getScrollBuffer(), lines);
+			xterm.scrollToBottom();
+			assert.deepStrictEqual(terminal.getViewport(), lines.slice(-23));
+			assert.deepStrictEqual(terminal.getCursorPosition(), { x: 2, y: 20 });
 		});
 	});
 
