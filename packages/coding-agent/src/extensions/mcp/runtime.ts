@@ -4,7 +4,7 @@
  * server is configured.
  */
 
-import { homedir } from "node:os";
+import { constants, homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
@@ -66,6 +66,58 @@ export type McpTransportFactory = (
 
 function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
+}
+
+// Even the first line of a transport error can contain a URL, credentials or a response body.
+// Only copy known diagnostics from causes, never arbitrary messages or code values.
+const TRANSPORT_CODES = new Set([
+	...Object.keys(constants.errno),
+	"ENOTFOUND",
+	"EAI_AGAIN",
+	"UND_ERR_CONNECT_TIMEOUT",
+	"UND_ERR_HEADERS_TIMEOUT",
+	"UND_ERR_BODY_TIMEOUT",
+	"UND_ERR_SOCKET",
+	"CERT_HAS_EXPIRED",
+	"DEPTH_ZERO_SELF_SIGNED_CERT",
+	"SELF_SIGNED_CERT_IN_CHAIN",
+	"UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+	"UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+	"ERR_TLS_CERT_ALTNAME_INVALID",
+	"ERR_SSL_WRONG_VERSION_NUMBER",
+	"ERR_SSL_UNSUPPORTED_PROTOCOL",
+	"ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION",
+	"ERR_SSL_SSLV3_ALERT_HANDSHAKE_FAILURE",
+]);
+
+function connectionErrorMessage(error: unknown): string {
+	if (!(error instanceof Error) || !error.cause) return errorMessage(error);
+
+	const message = error.message.split(/[\r\n]/, 1)[0];
+	let detail: string | undefined;
+	let cause: unknown = error.cause;
+	// Bound traversal even for cyclic causes. Prefer a code over a wrapper's message.
+	for (let depth = 0; depth < 5 && cause; depth++) {
+		const code = typeof cause === "object" && "code" in cause ? cause.code : undefined;
+		if (typeof code === "string" && TRANSPORT_CODES.has(code)) {
+			detail = code;
+			break;
+		}
+		const line = cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "";
+		const embeddedCode = /^(?:(?:connect|read|write|getaddrinfo) )?([A-Z_0-9]+)\b/.exec(line)?.[1];
+		if (embeddedCode && TRANSPORT_CODES.has(embeddedCode)) {
+			detail = embeddedCode;
+			break;
+		}
+		const reason =
+			/^(?:socket hang up|other side closed|connection (?:refused|reset|closed|timed out)|connect timeout|network unreachable|TLS handshake failed|certificate has expired|self-signed certificate)\b/i.exec(
+				line,
+			);
+		if (reason) detail = reason[0];
+		if (!(cause instanceof Error)) break;
+		cause = cause.cause;
+	}
+	return detail && !message.includes(detail) ? `${message}: ${detail}` : message;
 }
 
 /** Network failures and overloaded or restarting servers, which are worth another attempt. */
@@ -414,7 +466,8 @@ export class McpServerConnection implements McpToolCaller, McpResourceServer {
 			return new Error(signInRequiredMessage(this.entry));
 		}
 		this.state = this.closed ? "closed" : "failed";
-		this.error = this.stderrTail ? `${errorMessage(error)}\n${this.stderrTail}` : errorMessage(error);
+		const message = connectionErrorMessage(error);
+		this.error = this.stderrTail ? `${message}\n${this.stderrTail}` : message;
 		this.changed();
 		return new Error(`MCP server "${this.entry.name}" failed to connect: ${this.error}`);
 	}
