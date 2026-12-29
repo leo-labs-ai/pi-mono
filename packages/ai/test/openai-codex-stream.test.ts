@@ -1,5 +1,7 @@
-import { getEventListeners } from "node:events";
+import { getEventListeners, once } from "node:events";
 import { mkdtempSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
@@ -465,6 +467,51 @@ describe("openai-codex streaming", () => {
 			messages: [{ role: "user", content: "Say hello", timestamp: Date.now() }],
 		});
 
+		// #476: A server can receive the entire request without sending any response headers.
+		it("reports only the header deadline and accepts delayed headers on retry", async () => {
+			let requests = 0;
+			const server = createServer((request, response) => {
+				request.on("end", () => {
+					if (++requests === 1) return;
+					setTimeout(() => {
+						response.writeHead(200, { "content-type": "text/event-stream" });
+						response.end(buildSSEPayload({ status: "completed" }));
+					}, 25);
+				});
+				request.resume();
+			});
+			server.listen(0, "127.0.0.1");
+			await once(server, "listening");
+			try {
+				const { port } = server.address() as AddressInfo;
+				const local = { ...model, baseUrl: `http://127.0.0.1:${port}` };
+				const onResponse = vi.fn();
+				const requestOptions = { ...options, timeoutMs: 500, onResponse };
+				let retryError: string | undefined;
+				const result = await retryAssistantCall(
+					() => streamSimpleOpenAICodexResponses(local, context, requestOptions).result(),
+					{ enabled: true, maxRetries: 1, baseDelayMs: 0 },
+					undefined,
+					{
+						onRetryScheduled: (_attempt, _max, _delay, error) => {
+							retryError = error;
+						},
+					},
+				);
+
+				expect(requests).toBe(2);
+				expect(onResponse).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: 200 }), local);
+				expect(result.stopReason).toBe("stop");
+				expect(retryError).toContain("Codex SSE response headers timed out after 500ms");
+				expect(retryError).toContain("No HTTP status received");
+				expect(retryError).not.toMatch(/network|proxy|reach/i);
+			} finally {
+				server.close();
+				server.closeAllConnections();
+				await once(server, "close");
+			}
+		});
+
 		it("aborts a stalled fetch at the configured HTTP timeout without hidden retries", async () => {
 			const fetch = vi.fn(stalledFetch);
 			const result = await streamOpenAICodexResponses(model, context, { ...options, fetch }).result();
@@ -491,9 +538,9 @@ describe("openai-codex streaming", () => {
 			expect(onResponse).not.toHaveBeenCalled();
 			expect(onRetryFinished).toHaveBeenCalledWith(false, 3, result.errorMessage);
 			expect(result.errorMessage).toContain("Codex SSE response headers timed out after 10ms");
-			expect(result.errorMessage).toContain("openai-codex");
-			expect(result.errorMessage).toContain("proxy");
-			expect(result.errorMessage).toContain("timeoutMs");
+			expect(result.errorMessage).toContain("No HTTP status received");
+			expect(result.errorMessage).toContain("retry.provider.timeoutMs");
+			expect(result.errorMessage).toContain("httpIdleTimeoutMs");
 		});
 
 		it("keeps a custom endpoint private and retryable even if its name contains billing", async () => {
@@ -503,8 +550,8 @@ describe("openai-codex streaming", () => {
 				fetch: stalledFetch,
 			}).result();
 
-			expect(result.errorMessage).toContain("configured Codex endpoint");
-			expect(result.errorMessage).not.toMatch(/example\.org|private-path|chatgpt\.com/);
+			expect(result.errorMessage).toContain("Codex SSE response headers timed out after 10ms");
+			expect(result.errorMessage).not.toMatch(/billing-proxy|example\.org|private-path|chatgpt\.com/);
 			expect(isRetryableAssistantError(result)).toBe(true);
 		});
 

@@ -9,7 +9,7 @@ This package's release notes are split:
 
 ## Unreleased
 
-- Fix: Codex SSE header timeouts now explain that no HTTP status arrived and suggest checking the provider connection, proxy and request timeout. In Pi, `retry.provider.timeoutMs` defaults to `httpIdleTimeoutMs`. Timeout and retry defaults are unchanged ([#476](https://github.com/leo-labs-ai/pi-mono/issues/476)).
+- Fix: Codex SSE header timeouts now report the per-attempt deadline and missing HTTP status without guessing at the cause. The error names the request option `timeoutMs` and Pi's `retry.provider.timeoutMs`, which defaults to `httpIdleTimeoutMs`. Timeout and retry defaults are unchanged ([#476](https://github.com/leo-labs-ai/pi-mono/issues/476)).
 
 - Add `claude-opus-5-6` and `claude-sonnet-5-6` to the Anthropic model catalog with 1M context, 128K max output, adaptive thinking, and mid-conversation effort/system-message support.
 

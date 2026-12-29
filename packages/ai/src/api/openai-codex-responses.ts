@@ -457,14 +457,9 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 						});
 					} catch (error) {
 						if (headerTimeoutSignal?.aborted && !options?.signal?.aborted) {
-							// URLs can contain secrets, and arbitrary provider names can match the retry classifier.
-							const endpoint =
-								model.baseUrl === DEFAULT_CODEX_BASE_URL
-									? "the openai-codex endpoint at chatgpt.com"
-									: "your configured Codex endpoint";
 							throw new Error(
-								`Codex SSE response headers timed out after ${httpTimeoutMs}ms. No HTTP status received. ` +
-									`Check that your network or proxy can reach ${endpoint}, then verify the request timeout (timeoutMs).`,
+								`Codex SSE response headers timed out after ${httpTimeoutMs}ms. No HTTP status received on this attempt. ` +
+									"Check the request timeout (timeoutMs). In Pi, retry.provider.timeoutMs defaults to httpIdleTimeoutMs.",
 							);
 						}
 						throw error;
