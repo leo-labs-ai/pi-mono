@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { type Component, CURSOR_MARKER, type TUI } from "../src/tui.ts";
 import { TuiMainScreen } from "../src/tui-main-screen.ts";
 import { extractSegments, normalizeTerminalOutput, sliceWithWidth, visibleWidth } from "../src/utils.ts";
-import { VirtualTerminal } from "./virtual-terminal.ts";
+import { LoggingVirtualTerminal } from "./virtual-terminal.ts";
 
 class FullViewportContent implements Component {
 	render(width: number): string[] {
@@ -11,19 +11,6 @@ class FullViewportContent implements Component {
 	}
 
 	invalidate(): void {}
-}
-
-class CapturingVirtualTerminal extends VirtualTerminal {
-	private output = "";
-
-	override write(data: string): void {
-		this.output += data;
-		super.write(data);
-	}
-
-	getOutput(): string {
-		return this.output;
-	}
 }
 
 class TabStatusOverlay implements Component {
@@ -86,7 +73,7 @@ describe("tab width accounting", () => {
 	});
 
 	it("keeps tab-containing overlays on one physical terminal row", async () => {
-		const terminal = new CapturingVirtualTerminal(16, 3);
+		const terminal = new LoggingVirtualTerminal(16, 3);
 		const tui: TUI = new TuiMainScreen(terminal);
 		tui.addChild(new FullViewportContent());
 		tui.showOverlay(new TabStatusOverlay(), { width: 4, row: 1, col: 4 });
@@ -95,7 +82,7 @@ describe("tab width accounting", () => {
 		try {
 			await terminal.waitForRender();
 			assert.deepStrictEqual(terminal.getViewport(), ["base 0          ", "base   X        ", "base 2          "]);
-			assert.ok(!terminal.getOutput().includes("\t"));
+			assert.ok(!terminal.getWrites().includes("\t"));
 		} finally {
 			tui.stop();
 		}
