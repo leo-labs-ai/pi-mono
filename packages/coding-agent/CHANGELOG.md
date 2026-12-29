@@ -9,6 +9,8 @@ This package's release notes are split:
 
 ## Unreleased
 
+- Fix: when a codemode syntax error points to a likely broken string delimiter or template interpolation, the error shows a short source excerpt, a caret and quoting advice. Errors in evaluated code distinguish `<input>` from the calling script ([#614](https://github.com/leo-labs-ai/pi-mono/issues/614)).
+
 - Fix: `/mcp` now shows a recognized network code or transport reason in the server list and details when a connection fails ([#729](https://github.com/leo-labs-ai/pi-mono/issues/729)).
 
 - Default models: `anthropic` defaults to `claude-opus-5-6` and `amazon-bedrock` to `us.anthropic.claude-opus-5-6` (was Claude Opus 5.5). Claude Opus 5.5 stays in the catalog.

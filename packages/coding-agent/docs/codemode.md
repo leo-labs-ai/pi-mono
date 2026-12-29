@@ -17,6 +17,17 @@ A script may start with an options line. It must be the first line; an options l
 
 The result starts with `Script completed` or `Script failed`, the wall time, and the output. Text and image items appear in order, each on its own line. When the output has more than one text item (from `text()` or `return`), each starts with a `==> text N/M <==` line. `console` calls follow in one `<console_output>` block with one line per call. A failed script keeps its partial output, followed by `Script error:` and the error. Tool calls are real: calls made before a failure are not undone. Calls still running when the script ends are cancelled, and unawaited promises are discarded.
 
+### Quoting Markdown and shell commands
+
+Use ordinary quoted strings for Markdown with backticks or shell commands with `${...}`. Escape matching quotes and use `\n` for line breaks. When generating JavaScript, use `JSON.stringify` on the text to produce a quoted string literal. `String.raw` preserves backslashes but does not stop backticks from closing the template or `${` from starting JavaScript interpolation.
+
+```js
+await tools.write({ path: "report.md", content: "# Report\nUse `code` here.\n" });
+await tools.bash({ command: "s=a:b; echo ${s%%:*}" });
+```
+
+For `eval` or `new Function`, a syntax error at `<input>` points inside the generated source. The outer string may already have turned `\n` into a line break. To store a helper, use `fn.toString()` rather than writing its source inside another string.
+
 ## Globals
 
 | Global | Purpose |
