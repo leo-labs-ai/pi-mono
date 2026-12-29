@@ -12,6 +12,8 @@ longer append their full changelog here.
 
 ## Unreleased
 
+- Session-backed runs reuse logged messages until a hook or the final event needs the full run list, instead of building a second list throughout long headless runs ([#332](https://github.com/leo-labs-ai/pi-mono/issues/332)).
+
 - Custom extension messages can remain durable in the UI/session feed without entering provider context, keeping UI-only monitor status updates cache-neutral while preserving model-visible wake messages through compaction and token accounting.
 
 - Add `max` to `ThinkingLevel` (GPT-5.6+ reasoning effort above `xhigh`).

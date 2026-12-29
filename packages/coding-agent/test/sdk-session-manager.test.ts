@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { AgentMessage } from "@leo-labs-ai/pi-agent-core";
+import { createAssistantMessageEventStream, fauxAssistantMessage, fauxToolCall } from "@leo-labs-ai/pi-ai";
 import { getModel } from "@leo-labs-ai/pi-ai/compat";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createAgentSession } from "../src/core/sdk.ts";
@@ -44,6 +46,53 @@ describe("createAgentSession session manager defaults", () => {
 		expect(sessionFile?.startsWith(`${expectedSessionDir}/`)).toBe(true);
 
 		session.dispose();
+	});
+
+	// #332: replay the emitted objects, not the latest projection or everything written during the run.
+	it("preserves tool results and run boundaries across compaction and unrelated session writes", async () => {
+		const { session } = await createAgentSession({
+			cwd,
+			agentDir,
+			model: getModel("anthropic", "claude-sonnet-4-5"),
+		});
+		const manager = session.sessionManager;
+		const emitted: AgentMessage[] = [];
+		let end: AgentMessage[] = [];
+		let lazyTurns = 0;
+		const finishTurn = session.agent.finishTurn;
+		session.agent.finishTurn = (turn, signal) => {
+			if (Object.getOwnPropertyDescriptor(turn, "newMessages")?.get) lazyTurns++;
+			return finishTurn?.(turn, signal);
+		};
+		const replies = [
+			fauxAssistantMessage([fauxToolCall("missing", {}), fauxToolCall("missing", {})], { stopReason: "toolUse" }),
+			fauxAssistantMessage("done"),
+		];
+		session.agent.streamFunction = () => {
+			const stream = createAssistantMessageEventStream();
+			stream.end(replies.shift()!);
+			return stream;
+		};
+		session.agent.subscribe((event) => {
+			if (event.type === "message_end") emitted.push(event.message);
+			if (event.type === "turn_end" && event.toolResults.length) {
+				manager.appendCompaction("summary", null, 100);
+				manager.appendMessage({ role: "user", content: "outside the loop", timestamp: 1 });
+			}
+			if (event.type === "agent_end") end = event.messages;
+		});
+		try {
+			await session.agent.prompt("start");
+			expect(lazyTurns).toBe(2);
+			expect(end.filter((message) => message.role === "toolResult")).toHaveLength(2);
+			expect(end).toEqual(emitted);
+			for (const [index, message] of emitted.entries()) expect(end[index]).toBe(message);
+			const reopened = SessionManager.open(session.sessionFile!);
+			expect(reopened.getEntries()).toEqual(manager.getEntries());
+			expect(reopened.buildSessionContext().messages.some((message) => message.role === "toolResult")).toBe(false);
+		} finally {
+			session.dispose();
+		}
 	});
 
 	it("keeps an explicit sessionManager override", async () => {
