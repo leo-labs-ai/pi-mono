@@ -9,7 +9,7 @@ This package's release notes are split:
 
 ## Unreleased
 
-- Bash (TUI/RPC, opt-in): set `PI_BASH_AUTO_BACKGROUND_SECONDS` to a positive foreground budget. Eligible commands that outlast it return a task ID and private log path, appear in `TaskBackgroundList` when installed, and notify the session on completion. `run_in_background: true` requests immediate handoff, `false` waits, and `/bash-stop <id>` cancels a task. Explicit `timeout` still kills the process tree. Unrecognized or potentially destructive commands stay foreground by default ([#227](https://github.com/leo-labs-ai/pi-mono/issues/227)).
+- Built-in Bash (TUI/RPC, opt-in): set `PI_BASH_AUTO_BACKGROUND_SECONDS` to a positive foreground budget. Eligible commands that outlast it return a task ID and private log path, appear in `TaskBackgroundList` when installed, and notify the session on completion. `run_in_background: true` requests immediate handoff, `false` waits, and `/bash-stop <id>` cancels a task. Session abort stops handed-off tasks even after the turn ends. Explicit `timeout` applies while Pi tracks the command, not to descendants that outlive the shell and its output pipes. Unrecognized or potentially destructive commands stay foreground by default ([#227](https://github.com/leo-labs-ai/pi-mono/issues/227)).
 
 - Fix: `/mcp` now shows a recognized network code or transport reason in the server list and details when a connection fails ([#729](https://github.com/leo-labs-ai/pi-mono/issues/729)).
 

@@ -3,6 +3,7 @@ import { fauxAssistantMessage, fauxToolCall } from "@leo-labs-ai/pi-ai/compat";
 import { Type } from "typebox";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EventBus } from "../../src/core/event-bus.ts";
+import type { ExtensionFactory } from "../../src/core/extensions/types.ts";
 import { notifySessionTreeCommit } from "../../src/core/session-tree-commit.ts";
 import { createBashToolDefinition } from "../../src/core/tools/bash.ts";
 import { wrapToolDefinition } from "../../src/core/tools/tool-definition-wrapper.ts";
@@ -85,6 +86,63 @@ describe.skipIf(process.platform === "win32")("Bash background tasks", () => {
 			await unlink(outputPath);
 		} finally {
 			harness.cleanup();
+		}
+	});
+
+	// #227: the first extension to register bash must not steal a later backend's calls.
+	it.each(["before", "after"])("preserves a session_start backend registered %s handoff", async (order) => {
+		vi.stubEnv("PI_BASH_AUTO_BACKGROUND_SECONDS", "0.05");
+		const backend: ExtensionFactory = (pi) => {
+			pi.on("session_start", () => {
+				pi.registerTool({
+					name: "bash",
+					label: "Configured Bash",
+					description: "Configured backend",
+					parameters: Type.Object({ command: Type.String() }),
+					async execute() {
+						return { content: [{ type: "text", text: "configured backend" }], details: undefined };
+					},
+				});
+			});
+		};
+		const harness = await createHarness({
+			extensionFactories: order === "before" ? [backend, ...extensionFactories] : [...extensionFactories, backend],
+		});
+		try {
+			await harness.session.bindExtensions({ mode: "rpc" });
+			expect(getMessageText(await call(harness, { command: "echo original" }))).toBe("configured backend");
+			const parameters = harness.session.getToolDefinition("bash")?.parameters;
+			expect(parameters).not.toHaveProperty("properties.run_in_background");
+			expect(harness.session.extensionRunner.getCommand("bash-stop")).toBeUndefined();
+		} finally {
+			harness.cleanup();
+		}
+	});
+
+	// #227: both paths run after the original prompt and its abort signal have settled.
+	it.each(["dispose", "abort"])("stops a handed-off shell on idle session %s without waking it", async (action) => {
+		vi.stubEnv("PI_BASH_AUTO_BACKGROUND_SECONDS", "0.05");
+		const harness = await createHarness({ extensionFactories });
+		let outputPath: string | undefined;
+		try {
+			await harness.session.bindExtensions({ mode: "rpc" });
+			const result = await call(harness, { command: "echo ready; sleep 0.65; echo late" });
+			const { outputPath: log } = result.details as { outputPath: string };
+			outputPath = log;
+			await vi.waitFor(async () => expect(await readFile(log, "utf8")).toBe("ready\n"));
+			expect(harness.session.isIdle).toBe(true);
+			if (action === "dispose") {
+				expect(() => harness.session.dispose()).not.toThrow();
+			} else {
+				await harness.session.abort();
+			}
+			await new Promise((resolve) => setTimeout(resolve, 750));
+			expect(await readFile(log, "utf8")).toBe("ready\n");
+			expect(notices(harness)).toEqual([]);
+			expect(harness.getPendingResponseCount()).toBe(1);
+		} finally {
+			harness.cleanup();
+			if (outputPath) await unlink(outputPath);
 		}
 	});
 

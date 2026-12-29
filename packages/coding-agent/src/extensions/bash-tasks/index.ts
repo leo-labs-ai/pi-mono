@@ -2,7 +2,13 @@
 import { randomUUID } from "node:crypto";
 import { registerSessionResourceCleanup } from "@leo-labs-ai/pi-ai";
 import { Type } from "typebox";
-import type { ExtensionAPI } from "../../core/extensions/types.ts";
+import {
+	defineTool,
+	type ExtensionAPI,
+	type ExtensionContext,
+	type SessionStartEvent,
+	type ToolDefinition,
+} from "../../core/extensions/types.ts";
 import { onSessionTreeCommit } from "../../core/session-tree-commit.ts";
 import { bashToolConfig, createBashToolDefinition, createShellToolDefinition } from "../../core/tools/bash.ts";
 import { OutputAccumulator } from "../../core/tools/output-accumulator.ts";
@@ -20,6 +26,16 @@ interface BashTask {
 	exitCode?: number;
 }
 
+// Defer activation until every session_start handler has had a chance to install a backend.
+// The event belongs to one dispatch; no running task is shared between sessions.
+const starters = new WeakMap<SessionStartEvent, () => { tool: ToolDefinition; cancelAll: () => void }>();
+
+export function takeBashTaskStarter(event: SessionStartEvent) {
+	const start = starters.get(event);
+	starters.delete(event);
+	return start;
+}
+
 export default function bashTasks(pi: ExtensionAPI): void {
 	const budget = Number(process.env.PI_BASH_AUTO_BACKGROUND_SECONDS);
 	if (!(budget > 0 && budget * 1000 <= 2_147_483_647)) return;
@@ -27,15 +43,16 @@ export default function bashTasks(pi: ExtensionAPI): void {
 	// Reserve before spawning so concurrent handoffs cannot exceed the session ceiling (#108).
 	const limit = Number(process.env.PI_BASH_BG_MAX);
 	const maxTasks = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 32) : 32;
-	const nested = new WeakSet<object>();
-	pi.on("tool_call", (event) => {
-		if (event.toolName === "bash" && event.parentToolCallId) nested.add(event.input);
+	pi.on("session_start", (event, ctx) => {
+		if (ctx.mode === "tui" || ctx.mode === "rpc") starters.set(event, () => start(ctx));
 	});
-	pi.on("session_start", (_event, ctx) => {
-		if (ctx.mode !== "tui" && ctx.mode !== "rpc") return;
-		const current = pi.getAllTools().find((tool) => tool.name === "bash");
-		// SDK base-tool overrides also have builtin paths, but lack the built-in prompt metadata.
-		if (current?.sourceInfo.path !== "builtin:bash" || !current.promptGuidelines) return;
+
+	function start(ctx: ExtensionContext) {
+		const session = ctx.sessionManager;
+		const nested = new WeakSet<object>();
+		const offCall = pi.on("tool_call", (event) => {
+			if (event.toolName === "bash" && event.parentToolCallId) nested.add(event.input);
+		});
 		const settings = pi.getSettings();
 		const options = {
 			commandPrefix: settings.shellCommandPrefix,
@@ -47,7 +64,7 @@ export default function bashTasks(pi: ExtensionAPI): void {
 		const pending = new Set<AbortController>();
 		// TaskBackgroundList owns the live view. Its footer adapter retains state but drops
 		// additional metadata. Enrich the transcript without mirroring monitor or agent lifetimes.
-		pi.on("tool_result", (event) => {
+		const offResult = pi.on("tool_result", (event) => {
 			if (event.toolName !== "TaskBackgroundList" || event.isError) return;
 			const details = event.details as { tasks?: unknown } | undefined;
 			if (!Array.isArray(details?.tasks)) return;
@@ -87,16 +104,18 @@ export default function bashTasks(pi: ExtensionAPI): void {
 				})),
 			});
 		};
-		const cancelAll = () => {
+		const cancelTasks = () => {
+			const hadActive = active.size > 0;
+			active.clear();
 			for (const controller of pending) controller.abort();
 			pending.clear();
-			if (active.size) {
-				active.clear();
-				publish();
-			}
+			return hadActive;
 		};
-		const sessionId = ctx.sessionManager.getSessionId();
-		const offTree = onSessionTreeCommit(ctx.sessionManager, cancelAll);
+		const cancelAll = () => {
+			if (cancelTasks()) publish();
+		};
+		const sessionId = session.getSessionId();
+		const offTree = onSessionTreeCommit(session, cancelAll);
 		const offStop = pi.events.on("bash:rpc:stop", (data) => {
 			const { id, requestId } = (data ?? {}) as { id?: unknown; requestId?: unknown };
 			if (typeof requestId !== "string" || typeof id !== "string") return;
@@ -107,16 +126,25 @@ export default function bashTasks(pi: ExtensionAPI): void {
 				job ? { success: true, data: { id } } : { success: false, error: "Unknown Bash task" },
 			);
 		});
+		let disposed = false;
 		const dispose = () => {
-			cancelAll();
+			if (disposed) return false;
+			disposed = true;
+			offCall();
 			offTree();
 			offStop();
+			offResult();
+			offShutdown();
 			offCleanup();
+			return cancelTasks();
 		};
+		// Direct disposal has already invalidated pi. Only a live shutdown can clear the footer.
 		const offCleanup = registerSessionResourceCleanup((id) => {
 			if (id === undefined || id === sessionId) dispose();
 		});
-		pi.on("session_shutdown", dispose);
+		const offShutdown = pi.on("session_shutdown", () => {
+			if (dispose()) publish();
+		});
 		pi.registerCommand("bash-stop", {
 			description: "Stop a background Bash task by id",
 			handler: async (args, context) => {
@@ -126,9 +154,8 @@ export default function bashTasks(pi: ExtensionAPI): void {
 			},
 		});
 
-		pi.registerTool({
+		const tool = defineTool({
 			...bash,
-			defaultActive: false,
 			description: `${bash.description} Eligible long commands continue as background tasks. Timeout remains a hard limit. Completion is announced automatically.`,
 			parameters: Type.Object({
 				...bash.parameters.properties,
@@ -248,5 +275,6 @@ export default function bashTasks(pi: ExtensionAPI): void {
 				}
 			},
 		});
-	});
+		return { tool, cancelAll };
+	}
 }

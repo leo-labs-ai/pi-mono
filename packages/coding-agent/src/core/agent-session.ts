@@ -63,6 +63,7 @@ import {
 	resetApiProviders,
 	streamSimple,
 } from "@leo-labs-ai/pi-ai/compat";
+import { takeBashTaskStarter } from "../extensions/bash-tasks/index.ts";
 import { getThemeByName, theme } from "../modes/interactive/theme/theme.ts";
 import { stripFrontmatter } from "../utils/frontmatter.ts";
 import { processImage } from "../utils/image-process.ts";
@@ -500,6 +501,7 @@ export class AgentSession {
 
 	// Bash execution state
 	private readonly _bashAbortControllers = new Set<AbortController>();
+	private _cancelBashTasks?: () => void;
 	private _pendingBashMessages: BashExecutionMessage[] = [];
 
 	// Extension system
@@ -2748,10 +2750,13 @@ export class AgentSession {
 		return this._resourceLoader;
 	}
 
-	/**
-	 * Abort current operation and wait for agent to become idle.
-	 */
+	/** Abort the current operation and any Bash tasks handed off by earlier runs. */
 	async abort(): Promise<void> {
+		this._cancelBashTasks?.();
+		await this._abortCurrentOperation();
+	}
+
+	private async _abortCurrentOperation(): Promise<void> {
 		if (this._isAgentRunActive) {
 			this._agentRunAbortRequested = true;
 		}
@@ -3109,7 +3114,7 @@ export class AgentSession {
 	 * @param customInstructions Optional instructions for the compaction summary
 	 */
 	async compact(customInstructions?: string): Promise<CompactionResult> {
-		await this.abort();
+		await this._abortCurrentOperation();
 		this._compactionAbortController = new AbortController();
 		this._emit({ type: "compaction_start", reason: "manual" });
 		let fromExtension = false;
@@ -3635,9 +3640,23 @@ export class AgentSession {
 		}
 
 		this._applyExtensionBindings(this._extensionRunner);
-		await this._extensionRunner.emit(this._sessionStartEvent);
+		await this._startExtensions({ ...this._sessionStartEvent });
+	}
+
+	private async _startExtensions(event: SessionStartEvent): Promise<void> {
+		await this._extensionRunner.emit(event);
+		const start = takeBashTaskStarter(event);
+		const bash = this.getToolDefinition("bash");
+		// Only the stock tool can hand off. Registry refreshes still give later overrides precedence.
+		const stockBash = !this._baseToolsOverride && bash && bash === this._baseToolDefinitions.get("bash");
+		if (start && stockBash && !this._cancelBashTasks) {
+			const tasks = start();
+			this._cancelBashTasks = tasks.cancelAll;
+			this._baseToolDefinitions.set("bash", tasks.tool);
+			this._refreshToolRegistry();
+		}
 		this._extensionRunner.reportUnhandledMcpServers();
-		await this.extendResourcesFromExtensions(this._sessionStartEvent.reason === "reload" ? "reload" : "startup");
+		await this.extendResourcesFromExtensions(event.reason === "reload" ? "reload" : "startup");
 	}
 
 	private async extendResourcesFromExtensions(reason: "startup" | "reload"): Promise<void> {
@@ -4030,6 +4049,7 @@ export class AgentSession {
 		const previousFlagValues = oldRunner.getFlagValues();
 		await emitSessionShutdownEvent(oldRunner, { type: "session_shutdown", reason: "reload" });
 		oldRunner.invalidate();
+		this._cancelBashTasks = undefined;
 		const getDefaultTools = () =>
 			this._usesDefaultTools
 				? applyToolModifiers(
@@ -4062,9 +4082,7 @@ export class AgentSession {
 			this._extensionErrorListener;
 		if (hasBindings) {
 			await options?.beforeSessionStart?.();
-			await this._extensionRunner.emit({ type: "session_start", reason: "reload" });
-			this._extensionRunner.reportUnhandledMcpServers();
-			await this.extendResourcesFromExtensions("reload");
+			await this._startExtensions({ type: "session_start", reason: "reload" });
 		}
 	}
 
