@@ -4230,7 +4230,7 @@ export class InteractiveMode {
 				}
 				if (message.stopReason !== "aborted" && message.stopReason !== "error") {
 					const miss = cacheMisses.get(message);
-					if (miss) this.addCacheMissNotice(miss, message);
+					if (miss) this.addCacheMissNotice(miss);
 				}
 			} else if (message.role === "toolResult") {
 				// Match tool results to pending tool components
@@ -4370,10 +4370,10 @@ export class InteractiveMode {
 
 		// Entries don't contain `message` yet: message_end fires before persistence.
 		const miss = detectCacheMiss(this.sessionManager.getEntries(), message, this.session.modelRuntime);
-		if (miss) this.addCacheMissNotice(miss, message);
+		if (miss) this.addCacheMissNotice(miss);
 	}
 
-	private addCacheMissNotice(miss: CacheMiss, message: AssistantMessage): void {
+	private addCacheMissNotice(miss: CacheMiss): void {
 		if (miss.missedTokens < 20_000 && miss.missedCost < 0.1) return;
 
 		const cost = miss.missedCost >= 0.01 ? ` (est. $${miss.missedCost.toFixed(2)} extra)` : "";
@@ -4382,7 +4382,7 @@ export class InteractiveMode {
 		if (miss.modelChanged) {
 			label = "Cache miss after model switch";
 		} else {
-			const ttlMs = this.session.modelRuntime.getRequestCacheTtlMs(message);
+			const ttlMs = miss.previousTtlMs;
 			const minutes = Math.round(miss.idleMs / 60_000);
 			if (ttlMs === undefined && miss.idleMs >= 60_000) {
 				label = `Cache miss (${minutes}m since last request)`;

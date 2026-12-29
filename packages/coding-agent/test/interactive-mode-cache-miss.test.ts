@@ -11,16 +11,15 @@ import {
 import { getBuiltinModel } from "@leo-labs-ai/pi-ai/providers/all";
 import { Container } from "@leo-labs-ai/pi-tui";
 import { describe, expect, test, vi } from "vitest";
-import type { CacheMiss } from "../src/core/cache-stats.ts";
+import { type CacheMiss, collectCacheMisses, detectCacheMiss } from "../src/core/cache-stats.ts";
 import { ModelRuntime } from "../src/core/model-runtime.ts";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.ts";
 import { initTheme } from "../src/modes/interactive/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
 
 const addCacheMissNotice = Reflect.get(InteractiveMode.prototype, "addCacheMissNotice") as (
-	this: { chatContainer: Container; session: { modelRuntime: ModelRuntime } },
+	this: { chatContainer: Container },
 	miss: CacheMiss,
-	message: AssistantMessage,
 ) => void;
 
 async function request(model: Model<Api>, retention?: string, options?: SimpleStreamOptions) {
@@ -32,7 +31,7 @@ async function request(model: Model<Api>, retention?: string, options?: SimpleSt
 	}));
 	const modelRuntime = await ModelRuntime.create({ credentials, modelsPath: null, refreshOnCreate: false });
 	const faux = fauxProvider({ provider: model.provider });
-	faux.setResponses([fauxAssistantMessage("ok")]);
+	faux.setResponses([fauxAssistantMessage("ok"), fauxAssistantMessage("next")]);
 	// Exercise the provider's real auth resolution with an offline response.
 	modelRuntime.registerNativeProvider({
 		...modelRuntime.getProvider(model.provider)!,
@@ -44,17 +43,31 @@ async function request(model: Model<Api>, retention?: string, options?: SimpleSt
 }
 
 function renderNotice(
-	{ modelRuntime, message }: Awaited<ReturnType<typeof request>>,
+	{
+		modelRuntime,
+		message,
+		next = structuredClone(message),
+	}: Awaited<ReturnType<typeof request>> & { next?: AssistantMessage },
 	idleMinutes: number,
 	modelChanged = false,
 ): string {
 	initTheme("dark");
 	const chatContainer = new Container();
-	addCacheMissNotice.call(
-		{ chatContainer, session: { modelRuntime } },
-		{ missedTokens: 30_000, missedCost: 0.23, idleMs: idleMinutes * 60_000, modelChanged },
-		message,
-	);
+	message.usage = { ...message.usage, cacheWrite: 40_000 };
+	next.timestamp = message.timestamp + idleMinutes * 60_000;
+	if (modelChanged) next.model = "other-model";
+	next.usage = {
+		...next.usage,
+		cacheRead: 10_000,
+		cacheWrite: 30_000,
+		cost: { ...next.usage.cost, cacheRead: 0, cacheWrite: 0.23 },
+	};
+	const previous = { type: "message" as const, id: "first", parentId: null, timestamp: "", message };
+	const current = { ...previous, id: "second", message: next };
+	const miss = detectCacheMiss([previous], next, modelRuntime);
+	expect(miss).toBeDefined();
+	expect(collectCacheMisses([previous, current], modelRuntime).get(next)).toEqual(miss);
+	addCacheMissNotice.call({ chatContainer }, miss!);
 	return stripAnsi(chatContainer.render(120).join("\n")).trim();
 }
 
@@ -96,6 +109,19 @@ describe("cache miss notices", () => {
 		expect(renderNotice(response, 60)).toContain("Cache miss after 60m idle");
 		const explicit = await request(anthropic, "long", { cacheRetention: "short" });
 		expect(renderNotice(explicit, 5)).toContain("Cache miss after 5m idle");
+	});
+
+	test("uses the previous request's lifetime when retention changes", async () => {
+		const long = await request(anthropic, "long");
+		const shortNext = await long.modelRuntime.completeSimple(
+			anthropic,
+			{ messages: [] },
+			{ cacheRetention: "short" },
+		);
+		expect(renderNotice({ ...long, next: shortNext }, 12)).toMatch(/^Cache miss:/);
+		const short = await request(anthropic, "short");
+		const longNext = await short.modelRuntime.completeSimple(anthropic, { messages: [] }, { cacheRetention: "long" });
+		expect(renderNotice({ ...short, next: longNext }, 12)).toContain("Cache miss after 12m idle");
 	});
 
 	test("records the lifetime when an extension streams events without result()", async () => {

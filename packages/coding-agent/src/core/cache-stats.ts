@@ -12,6 +12,8 @@ export interface CacheMiss {
 	missedCost: number;
 	/** Milliseconds since the previous request, including cache warming. */
 	idleMs: number;
+	/** Lifetime used by the preceding request, if known. */
+	previousTtlMs: number | undefined;
 	/** True when the model changed relative to the previous request. */
 	modelChanged: boolean;
 }
@@ -23,13 +25,16 @@ export interface CacheWasteTotals {
 	missCount: number;
 }
 
-/** Minimal pricing lookup, satisfied by ModelRuntime. Cost is $/million tokens. */
+/** Pricing and optional live cache lifetimes from ModelRuntime. Cost is $/million tokens. */
 export interface ModelPriceSource {
 	getModel(provider: string, modelId: string): { cost: { cacheRead: number } } | undefined;
+	getRequestCacheTtlMs?(message: AssistantMessage): number | undefined;
 }
 
 /** The last request seen by the scan; everything in its prompt should be cached. */
 interface PreviousRequest {
+	/** Cache warming entries have no assistant message or recorded retention tier. */
+	message?: AssistantMessage;
 	promptTokens: number;
 	modelKey: string;
 	timestamp: number;
@@ -77,6 +82,7 @@ function detectMiss(
 		missedTokens,
 		missedCost: missedTokens * Math.max(0, paidPerToken - readPerToken),
 		idleMs: Math.max(0, message.timestamp - prev.timestamp),
+		previousTtlMs: prev.message && models.getRequestCacheTtlMs?.(prev.message),
 		modelChanged: `${message.provider}/${message.model}` !== prev.modelKey,
 	};
 }
@@ -86,6 +92,7 @@ function asPreviousRequest(message: AssistantMessage, reportedCache: boolean): P
 	const promptTokens = usage.input + usage.cacheRead + usage.cacheWrite;
 	if (promptTokens <= 0) return undefined;
 	return {
+		message,
 		promptTokens,
 		modelKey: `${message.provider}/${message.model}`,
 		timestamp: message.timestamp,
