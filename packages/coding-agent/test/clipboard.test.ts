@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import type * as OsModule from "node:os";
 import type { NativeClipboard } from "@leo-labs-ai/pi-tui";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { restoreStdout, takeOverStdout } from "../src/core/output-guard.ts";
 import { copyToClipboard, readClipboardText } from "../src/utils/clipboard.ts";
 
 const mocks = vi.hoisted(() => ({
@@ -194,6 +195,22 @@ describe("copyToClipboard", () => {
 		expect(mocks.clipboard.setText).toHaveBeenCalledExactlyOnceWith(text);
 		expect(mocks.command).toHaveBeenCalledExactlyOnceWith("pbcopy", [], { input: text, timeoutMs: 5000 });
 		expect(osc52Writes).toEqual([`\x1b]52;c;${Buffer.from(text).toString("base64")}\x07`]);
+	});
+	// #656: print mode redirects writes to stderr even when stdout is a TTY.
+	test("local Rex in print mode rejects the copy without writing to stderr", async () => {
+		vi.stubEnv("TERM_PROGRAM", "rex");
+		mocks.clipboard.setText.mockRejectedValue(new Error("native failed"));
+		mocks.command.mockResolvedValue(undefined);
+		const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+		try {
+			takeOverStdout();
+			await expect.soft(copyToClipboard("hello")).rejects.toThrow("Clipboard unavailable");
+			expect(stderr.mock.calls.length).toBe(0);
+			expect(osc52Writes).toHaveLength(0);
+		} finally {
+			restoreStdout();
+			stderr.mockRestore();
+		}
 	});
 	test.each([
 		["darwin", undefined, true],
