@@ -8,7 +8,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { AgentMessage, ThinkingLevel } from "@leo-labs-ai/pi-agent-core";
-import type { AuthEvent, AuthPrompt } from "@leo-labs-ai/pi-ai";
+import { type AuthEvent, type AuthPrompt, getPromptCacheTtlMs } from "@leo-labs-ai/pi-ai";
 import {
 	type AssistantMessage,
 	type ImageContent,
@@ -69,13 +69,7 @@ import {
 import { type AgentSession, type AgentSessionEvent, parseSkillBlock } from "../../core/agent-session.ts";
 import { type AgentSessionRuntime, SessionImportFileNotFoundError } from "../../core/agent-session-runtime.ts";
 import type { AgentSessionRuntimeDiagnostic } from "../../core/agent-session-services.ts";
-import {
-	CACHE_TTL_MS,
-	type CacheMiss,
-	collectCacheMisses,
-	computeCacheWaste,
-	detectCacheMiss,
-} from "../../core/cache-stats.ts";
+import { type CacheMiss, collectCacheMisses, computeCacheWaste, detectCacheMiss } from "../../core/cache-stats.ts";
 import { formatCacheWarmingStatus, formatCacheWarmingUsage } from "../../core/cache-warmer.ts";
 import { findExtensionStackMatches, recordCrash, takeUnnotifiedCrash } from "../../core/crash-log.ts";
 import { DEFAULT_THINKING_LEVEL, THINKING_LEVEL_OPTIONS } from "../../core/defaults.ts";
@@ -4166,7 +4160,7 @@ export class InteractiveMode {
 		this.pendingTools.clear();
 		const renderedPendingTools = new Map<string, ToolExecutionComponent>();
 		// Cache misses are not persisted, unlike successful cache-warming usage.
-		// Re-derive them and inject them after the assistant messages that paid for them.
+		// Re-derive them and inject them after the corresponding assistant messages.
 		const cacheMisses = this.settingsManager.getShowCacheMissNotices()
 			? collectCacheMisses(this.sessionManager.getEntries(), this.session.modelRuntime)
 			: new Map<AssistantMessage, CacheMiss>();
@@ -4236,7 +4230,7 @@ export class InteractiveMode {
 				}
 				if (message.stopReason !== "aborted" && message.stopReason !== "error") {
 					const miss = cacheMisses.get(message);
-					if (miss) this.addCacheMissNotice(miss);
+					if (miss) this.addCacheMissNotice(miss, message);
 				}
 			} else if (message.role === "toolResult") {
 				// Match tool results to pending tool components
@@ -4370,32 +4364,37 @@ export class InteractiveMode {
 		);
 	}
 
-	/**
-	 * Show a transcript notice when a completed assistant message paid for a
-	 * significant cache miss. Only states observable facts: the miss itself,
-	 * a model switch, or an idle gap past the cache TTL.
-	 */
+	/** Show a transcript notice for significant cache misses. */
 	private maybeShowCacheMissNotice(message: AssistantMessage): void {
 		if (!this.settingsManager.getShowCacheMissNotices()) return;
 
 		// Entries don't contain `message` yet: message_end fires before persistence.
 		const miss = detectCacheMiss(this.sessionManager.getEntries(), message, this.session.modelRuntime);
-		if (miss) this.addCacheMissNotice(miss);
+		if (miss) this.addCacheMissNotice(miss, message);
 	}
 
-	private addCacheMissNotice(miss: CacheMiss): void {
+	private addCacheMissNotice(miss: CacheMiss, message: Pick<AssistantMessage, "provider" | "model">): void {
 		if (miss.missedTokens < 20_000 && miss.missedCost < 0.1) return;
 
-		const cost = miss.missedCost >= 0.01 ? ` (~$${miss.missedCost.toFixed(2)})` : "";
-		const reBilled = `${formatTokens(miss.missedTokens)} tokens re-billed${cost}`;
+		const cost = miss.missedCost >= 0.01 ? ` (est. $${miss.missedCost.toFixed(2)} extra)` : "";
+		const detail = `${formatTokens(miss.missedTokens)} uncached tokens${cost}`;
 		let label = "Cache miss";
 		if (miss.modelChanged) {
 			label = "Cache miss after model switch";
-		} else if (miss.idleMs >= CACHE_TTL_MS) {
-			label = `Cache miss after ${Math.round(miss.idleMs / 60_000)}m idle`;
+		} else {
+			// A replayed message may belong to a different model than the current selection.
+			const model = this.session.modelRuntime.getModel(message.provider, message.model);
+			const ttlMs = model && getPromptCacheTtlMs(model, undefined);
+			const minutes = Math.round(miss.idleMs / 60_000);
+			if (ttlMs === undefined && miss.idleMs >= 60_000) {
+				label = `Cache miss (${minutes}m since last request)`;
+			} else if (ttlMs !== undefined && miss.idleMs >= ttlMs) {
+				const elapsed = miss.idleMs < 60_000 ? `${Math.round(miss.idleMs / 1000)}s` : `${minutes}m`;
+				label = `Cache miss after ${elapsed} idle`;
+			}
 		}
 		this.chatContainer.addChild(new Spacer(1));
-		this.chatContainer.addChild(new ThemedText(() => theme.fg("warning", `${label}: ${reBilled}`), 1, 0));
+		this.chatContainer.addChild(new ThemedText(() => theme.fg("warning", `${label}: ${detail}`), 1, 0));
 	}
 
 	renderInitialMessages(): void {
