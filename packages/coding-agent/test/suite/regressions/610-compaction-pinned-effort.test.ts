@@ -1,0 +1,150 @@
+import { createHash } from "node:crypto";
+import {
+	fauxAssistantMessage,
+	type Message,
+	type SimpleStreamOptions,
+	type TranscriptContext,
+} from "@leo-labs-ai/pi-ai";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createHarness, type Harness } from "../harness.ts";
+
+function prefixHash(messages: Message[], options: SimpleStreamOptions | undefined): string {
+	return createHash("sha256")
+		.update(JSON.stringify([options?.reasoning, messages]))
+		.digest("hex");
+}
+
+describe("#610 compaction effort", () => {
+	let harness: Harness;
+	let efforts: SimpleStreamOptions["reasoning"][];
+
+	beforeEach(async () => {
+		harness = await createHarness({
+			models: [
+				{ id: "reasoner", reasoning: true },
+				{ id: "other", reasoning: true },
+			],
+			settings: { compaction: { keepRecentTokens: 1 } },
+		});
+		efforts = [];
+	});
+
+	afterEach(() => harness.cleanup());
+
+	function summary(_context: TranscriptContext, options: SimpleStreamOptions | undefined) {
+		efforts.push(options?.reasoning);
+		return fauxAssistantMessage("Checkpoint");
+	}
+
+	it("keeps the live request prefix when high is selected before compaction", async () => {
+		const { session } = harness;
+		let prefixLength = 0;
+		let liveHash = "";
+		const summaries: { effort: SimpleStreamOptions["reasoning"]; hash: string }[] = [];
+		harness.setResponses([
+			(context, options) => {
+				prefixLength = context.messages.length;
+				liveHash = prefixHash(context.messages, options);
+				return fauxAssistantMessage("First answer");
+			},
+			(context, options) => {
+				summaries.push({
+					effort: options?.reasoning,
+					hash: prefixHash(context.messages.slice(0, prefixLength), options),
+				});
+				return fauxAssistantMessage("Checkpoint");
+			},
+		]);
+		session.setThinkingLevel("low");
+		await session.prompt("First turn");
+		session.setThinkingLevel("high");
+		await session.compact();
+
+		expect(summaries).toEqual([{ effort: "low", hash: liveHash }]);
+		expect(session.thinkingLevel).toBe("high");
+	});
+
+	it.each(["error", "aborted"] as const)(
+		"keeps the pin on stopReason %s and retires it only after success",
+		async (stopReason) => {
+			const { session, sessionManager } = harness;
+			harness.setResponses([
+				fauxAssistantMessage("First answer"),
+				(_context, options) => {
+					efforts.push(options?.reasoning);
+					return fauxAssistantMessage("Partial", { stopReason, errorMessage: "Interrupted" });
+				},
+				summary,
+				fauxAssistantMessage("Next window"),
+				summary,
+				summary,
+			]);
+			session.setThinkingLevel("low");
+			await session.prompt("First turn");
+			session.setThinkingLevel("high");
+			const leaf = sessionManager.getLeafId();
+			await expect(session.compact()).rejects.toThrow(
+				stopReason === "aborted" ? "Compaction cancelled" : "Interrupted",
+			);
+			expect(sessionManager.getLeafId()).toBe(leaf);
+			expect(session.thinkingLevel).toBe("high");
+			await session.compact();
+			expect(efforts).toEqual(["low", "low"]);
+
+			// The retained low reply predates the checkpoint. Both halves now belong to the high window.
+			await session.prompt("Continue");
+			session.setThinkingLevel("medium");
+			await session.compact();
+			expect(efforts).toEqual(["low", "low", "high", "high"]);
+		},
+	);
+
+	it("keeps an off pin even when later replies used thinking", async () => {
+		const { session } = harness;
+		harness.setResponses([fauxAssistantMessage("First"), fauxAssistantMessage("Second"), summary, summary]);
+		session.setThinkingLevel("off");
+		await session.prompt("One");
+		session.setThinkingLevel("high");
+		await session.prompt("Two");
+		await session.compact();
+		expect(efforts).toEqual([undefined, undefined]);
+	});
+
+	it("uses the initial effort for both automatic summaries after a later turn changes effort", async () => {
+		const { session, settingsManager } = harness;
+		harness.setResponses([fauxAssistantMessage("First"), fauxAssistantMessage("Second"), summary, summary]);
+		session.setThinkingLevel("medium");
+		await session.prompt("One");
+		session.setThinkingLevel("high");
+		session.subscribe((event) => {
+			if (event.type === "agent_end") {
+				settingsManager.applyOverrides({ compaction: { reserveTokens: harness.getModel().contextWindow - 1 } });
+			}
+		});
+		await session.prompt("Two");
+		expect(harness.eventsOfType("compaction_end").at(-1)?.reason).toBe("threshold");
+		expect(efforts).toEqual(["medium", "medium"]);
+	});
+
+	it("does not borrow another model's pin or enable thinking for standalone fallback", async () => {
+		const { session } = harness;
+		harness.setResponses([
+			fauxAssistantMessage("First"),
+			fauxAssistantMessage("Second"),
+			(_context, options) => {
+				efforts.push(options?.reasoning);
+				return fauxAssistantMessage("Partial", { stopReason: "length" });
+			},
+			summary,
+			summary,
+		]);
+		session.setThinkingLevel("low");
+		await session.prompt("One");
+		await session.setModel(harness.models[1]);
+		session.setThinkingLevel("high");
+		await session.prompt("Two");
+		session.setThinkingLevel("off");
+		await session.compact();
+		expect(efforts).toEqual(["high", undefined, undefined]);
+	});
+});

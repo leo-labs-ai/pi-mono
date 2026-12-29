@@ -454,6 +454,29 @@ function getNextCycleIndex(
 	return direction === "forward" ? (currentIndex + 1) % length : (currentIndex - 1 + length) % length;
 }
 
+/** The first effort actually used by this model in the current window, not a later UI selection. */
+function getCompactionThinkingLevel(branch: SessionEntry[], model: Model<string>): ThinkingLevel | undefined {
+	// A saved checkpoint retires the pin even when its retained tail includes older replies.
+	// Failed and cancelled attempts append no checkpoint, so retries see the same pin.
+	const start = branch.findLastIndex((entry) => entry.type === "compaction") + 1;
+	for (let i = start; i < branch.length; i++) {
+		const entry = branch[i];
+		if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+		const message = entry.message;
+		if (
+			message.provider === model.provider &&
+			message.model === model.id &&
+			message.api === model.api &&
+			message.stopReason !== "error" &&
+			message.stopReason !== "aborted" &&
+			message.thinkingLevel !== undefined
+		) {
+			return message.thinkingLevel;
+		}
+	}
+	return undefined;
+}
+
 export class AgentSession {
 	readonly agent: Agent;
 	readonly sessionManager: SessionManager;
@@ -3051,6 +3074,7 @@ export class AgentSession {
 	/** Generate Pi's built-in compaction summary for manual and automatic compaction. */
 	private async _runDefaultCompaction(
 		preparation: CompactionPreparation,
+		pathEntries: SessionEntry[],
 		model: Model<any>,
 		customInstructions: string | undefined,
 		signal: AbortSignal,
@@ -3063,11 +3087,6 @@ export class AgentSession {
 		// the conversation. Both manual and automatic paths route through here, so the context is
 		// built in one place.
 		const cacheSafeContext = await this._buildCacheSafeCompactionContext(signal);
-		// The summary keeps the session's thinking level (a virtual model's router picks its own).
-		// Forcing "off" here was a workaround for summaries failing with "length" when thinking
-		// used up the 0.8 × reserveTokens cap; summaries no longer have that cap. Keeping the
-		// level also keeps the cache-safe request's thinking settings identical to the turn that
-		// wrote the cached prefix.
 		return compact(
 			preparation,
 			request.model,
@@ -3075,7 +3094,7 @@ export class AgentSession {
 			request.headers,
 			customInstructions,
 			signal,
-			request.thinkingLevel,
+			getCompactionThinkingLevel(pathEntries, request.model),
 			this.agent.streamFunction,
 			request.env,
 			this.settingsManager.getRetrySettings(),
@@ -3175,6 +3194,7 @@ export class AgentSession {
 				// Shared default summary generator, also used by automatic compaction.
 				const result = await this._runDefaultCompaction(
 					preparation,
+					pathEntries,
 					model,
 					customInstructions,
 					this._compactionAbortController.signal,
@@ -3512,6 +3532,7 @@ export class AgentSession {
 				// Shared default summary generator, also used by manual compaction.
 				const compactResult = await this._runDefaultCompaction(
 					preparation,
+					pathEntries,
 					model,
 					undefined,
 					abortController.signal,
