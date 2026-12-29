@@ -93,7 +93,9 @@ Shell commands work without a session: `pi mcp add`, `pi mcp remove`, `pi mcp li
 
 ### Diagnose connection problems
 
-Run `pi mcp list` to connect to every enabled server and print its state, tools, and errors. It exits with status 1 when an entry is invalid or an enabled server is not connected. `/mcp` shows the full connection error and the tail of stderr from a failed stdio server.
+Run `pi mcp list` to connect to every enabled server and print its state, tools, and errors. It exits with status 1 when an entry is invalid or an enabled server is not connected.
+
+When a connection fails, the `/mcp` server list and details show the error message. To avoid exposing credentials, Pi includes only recognized network codes or transport phrases from the underlying cause, such as `ECONNREFUSED` or `socket hang up`. For a failed stdio server, the details also show the tail of stderr.
 
 Pi reports configuration errors, failed connections, and required sign-ins once after startup. Server logging notifications are appended to `~/.pi/agent/mcp.log` as `<time> [<server>] <level> <logger>: <message>`. The file moves to `mcp.log.1` after it grows past 5 MB.
 
