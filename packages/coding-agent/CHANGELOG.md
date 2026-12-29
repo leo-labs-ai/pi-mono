@@ -9,6 +9,8 @@ This package's release notes are split:
 
 ## Unreleased
 
+- Session-backed runs reuse logged messages until a hook or the final event needs the full run list, instead of building a second list throughout long headless runs ([#332](https://github.com/leo-labs-ai/pi-mono/issues/332)).
+
 - Fix: `/mcp` now shows a recognized network code or transport reason in the server list and details when a connection fails ([#729](https://github.com/leo-labs-ai/pi-mono/issues/729)).
 
 - Default models: `anthropic` defaults to `claude-opus-5-6` and `amazon-bedrock` to `us.anthropic.claude-opus-5-6` (was Claude Opus 5.5). Claude Opus 5.5 stays in the catalog.
