@@ -1,6 +1,7 @@
 import {
 	type Api,
 	type AssistantMessage,
+	createAssistantMessageEventStream,
 	fauxAssistantMessage,
 	fauxProvider,
 	InMemoryCredentialStore,
@@ -95,6 +96,33 @@ describe("cache miss notices", () => {
 		expect(renderNotice(response, 60)).toContain("Cache miss after 60m idle");
 		const explicit = await request(anthropic, "long", { cacheRetention: "short" });
 		expect(renderNotice(explicit, 5)).toContain("Cache miss after 5m idle");
+	});
+
+	test("records the lifetime when an extension streams events without result()", async () => {
+		const modelRuntime = await ModelRuntime.create({
+			credentials: new InMemoryCredentialStore(),
+			modelsPath: null,
+			refreshOnCreate: false,
+		});
+		modelRuntime.registerNativeProvider({
+			...modelRuntime.getProvider(anthropic.provider)!,
+			streamSimple() {
+				const stream = createAssistantMessageEventStream();
+				stream.push({ type: "done", reason: "stop", message: fauxAssistantMessage("ok") });
+				// JavaScript extensions can return an async iterable with no result method.
+				return Object.defineProperty(stream, "result", { value: undefined });
+			},
+		});
+		const message = await modelRuntime.completeSimple(
+			anthropic,
+			{ messages: [] },
+			{
+				apiKey: "faux",
+				cacheRetention: "short",
+			},
+		);
+		expect(message.stopReason).toBe("stop");
+		expect(renderNotice({ modelRuntime, message }, 5)).toContain("Cache miss after 5m idle");
 	});
 
 	test("does not infer a restored message's tier from current settings", async () => {

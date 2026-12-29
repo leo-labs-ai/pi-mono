@@ -775,23 +775,30 @@ export class ModelRuntime implements Models {
 				options?.signal,
 			);
 		}
+		let ttlMs: number | undefined;
+		const recordLifetime = (message: AssistantMessage | undefined) => {
+			if (message && ttlMs !== undefined) {
+				this.requestCacheLifetimes.set(message, ttlMs);
+				ttlMs = undefined;
+			}
+		};
 		return lazyStream(
 			model,
 			async () => {
 				assertChatModel(model);
 				const prepared = await this.prepareRequest(model, options);
 				const requestOptions = prepared.options as SimpleStreamOptions;
-				const ttlMs = getPromptCacheTtlMs(prepared.model, requestOptions);
-				const stream = prepared.provider.streamSimple(prepared.model, transcript, requestOptions);
-				if (ttlMs !== undefined) {
-					// Keep only the resolved lifetime, never the provider's request environment.
-					void stream.result().then((message) => {
-						this.requestCacheLifetimes.set(message, ttlMs);
-					});
-				}
-				return stream;
+				ttlMs = getPromptCacheTtlMs(prepared.model, requestOptions);
+				return prepared.provider.streamSimple(prepared.model, transcript, requestOptions);
 			},
-			undefined,
+			{
+				// A terminal event resolves the caller's result before the iterator finishes.
+				onEvent(event) {
+					if (event.type === "done") recordLifetime(event.message);
+					else if (event.type === "error") recordLifetime(event.error);
+				},
+				onResult: recordLifetime,
+			},
 			options?.signal,
 		);
 	}
