@@ -9,6 +9,8 @@ This package's release notes are split:
 
 ## Unreleased
 
+- TUI: compact tool calls now show the argument, status, and short result on one line when they fit. Errors and streamed output keep their own lines. Expanded views and shortcuts are unchanged ([#436](https://github.com/leo-labs-ai/pi-mono/issues/436)).
+
 - Fix: `/mcp` now shows a recognized network code or transport reason in the server list and details when a connection fails ([#729](https://github.com/leo-labs-ai/pi-mono/issues/729)).
 
 - Default models: `anthropic` defaults to `claude-opus-5-6` and `amazon-bedrock` to `us.anthropic.claude-opus-5-6` (was Claude Opus 5.5). Claude Opus 5.5 stays in the catalog.

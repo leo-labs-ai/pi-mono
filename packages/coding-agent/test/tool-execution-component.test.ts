@@ -1,5 +1,13 @@
 import { join, resolve } from "node:path";
-import { resetCapabilitiesCache, setCapabilities, Text, type TUI, type TuiMouseEvent } from "@leo-labs-ai/pi-tui";
+import {
+	MouseRegion,
+	resetCapabilitiesCache,
+	setCapabilities,
+	Text,
+	type TUI,
+	type TuiMouseEvent,
+	visibleWidth,
+} from "@leo-labs-ai/pi-tui";
 import { Type } from "typebox";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 
@@ -35,6 +43,127 @@ function createFakeTui(): TUI {
 		requestRender: () => {},
 	} as unknown as TUI;
 }
+
+// #436: count every terminal row, including blank lines from the shell.
+describe("compact tool rows", () => {
+	beforeAll(() => initTheme("dark"));
+
+	function compactTool(name: string, args: Record<string, unknown>) {
+		return new ToolExecutionComponent(
+			name,
+			"id",
+			args,
+			{},
+			withBuiltInRenderers(name, undefined),
+			createFakeTui(),
+			".",
+		);
+	}
+
+	function rows(tool: ToolExecutionComponent, width = 80) {
+		return tool.render(width).map((line) => stripAnsi(line).trim());
+	}
+
+	test("a successful read fits its path, range and duration on one row", () => {
+		const read = compactTool("read", { path: "notes.txt", offset: 2, limit: 3 });
+		read.updateResult({ content: [{ type: "text", text: "hidden" }], isError: false, durationMs: 200 });
+		expect(rows(read)).toEqual(["✓ read notes.txt:2-4 · 0.2s"]);
+	});
+
+	test("a short bash result fits next to the command and timer", () => {
+		const bash = compactTool("bash", { command: "echo ok" });
+		bash.updateResult({ content: [{ type: "text", text: "ok\n" }], isError: false, durationMs: 500 });
+		expect(rows(bash)).toEqual(["✓ bash $ echo ok · ok · Took 0.5s"]);
+		bash.setExpanded(true);
+		expect(rows(bash)).toEqual(["", "", "$ echo ok", "", "ok", "", "Took 0.5s", ""]);
+		bash.setExpanded(false);
+		expect(rows(bash)).toEqual(["✓ bash $ echo ok · ok · Took 0.5s"]);
+	});
+
+	test("updates a pending row, opens streamed output and collapses the short final result", () => {
+		const bash = compactTool("bash", { command: "echo" });
+		expect(rows(bash)).toEqual(["• bash $ echo"]);
+		bash.updateArgs({ command: "echo ok" });
+		bash.updateResult({ content: [], isError: false }, true);
+		expect(rows(bash)).toEqual(["• bash $ echo ok"]);
+		bash.updateResult({ content: [{ type: "text", text: "o" }], isError: false }, true);
+		expect(rows(bash)).toContain("o");
+		bash.updateResult({ content: [{ type: "text", text: "ok" }], isError: false });
+		expect(rows(bash)).toEqual(["✓ bash $ echo ok · ok"]);
+	});
+
+	test("keeps multiline output, warnings and errors in the body", () => {
+		const bash = compactTool("bash", { command: "run" });
+		bash.updateResult({ content: [{ type: "text", text: "one\ntwo" }], isError: false });
+		expect(rows(bash)).toEqual(expect.arrayContaining(["$ run", "one", "two"]));
+		bash.updateResult({ content: [], details: { fullOutputPath: "log.txt" }, isError: false });
+		expect(rows(bash)).toContain("[Full output: log.txt]");
+		bash.updateResult({ content: [{ type: "text", text: "failed" }], isError: true });
+		expect(rows(bash)).toEqual(expect.arrayContaining(["$ run", "failed"]));
+		expect(bash.render(80).join("")).toContain(theme.bg("toolErrorBg", " ".repeat(80)));
+	});
+
+	test("uses terminal columns and configured padding, restoring the row after resize", () => {
+		const tool = compactTool("ls", { path: "dir" });
+		tool.updateResult({ content: [{ type: "text", text: "文件" }], isError: false });
+		const expected = "✓ ls dir · 文件";
+		const width = visibleWidth(expected) + 2;
+		expect(rows(tool, width)).toEqual([expected]);
+		expect(visibleWidth(tool.render(width)[0])).toBe(width);
+		expect(rows(tool, width - 1)).toContain("文件");
+		expect(rows(tool, width)).toEqual([expected]);
+		tool.setOutputPad(0);
+		expect(rows(tool, width - 2)).toEqual([expected]);
+	});
+
+	test("compacts a missing definition without losing its expanded JSON or multiline results", () => {
+		const tool = compactTool("lookup", { key: "id" });
+		tool.updateResult({ content: [{ type: "text", text: "42" }], isError: false });
+		expect(rows(tool)).toEqual(['✓ lookup key="id" · 42']);
+		tool.setExpanded(true);
+		expect(rows(tool)).toContain('"key": "id"');
+		tool.setExpanded(false);
+		tool.updateResult({ content: [{ type: "text", text: "42\n43" }], isError: false });
+		expect(rows(tool)).toEqual(expect.arrayContaining(["42", "43"]));
+	});
+
+	test("uses the fallback when a renderer fails and never collapses a tool error", () => {
+		const tool = new ToolExecutionComponent(
+			"lookup",
+			"id",
+			{ key: "id" },
+			{},
+			{
+				renderResult: () => {
+					throw new Error("renderer failed");
+				},
+			},
+			createFakeTui(),
+			".",
+		);
+		tool.updateResult({ content: [], isError: false });
+		expect(rows(tool)).toEqual(['✓ lookup key="id"']);
+		tool.updateResult({ content: [{ type: "text", text: "missing" }], isError: true });
+		expect(rows(tool)).toContain("missing");
+	});
+
+	test("leaves interactive extension components and their coordinates intact", () => {
+		const tool = new ToolExecutionComponent(
+			"picker",
+			"id",
+			{},
+			{},
+			{
+				renderCall: () => new Text("picker", 0, 0),
+				renderResult: () => new MouseRegion(new Text("pick", 0, 0), () => ({ handled: true })),
+			},
+			createFakeTui(),
+			".",
+		);
+		tool.updateResult({ content: [], isError: false });
+		expect(rows(tool)).toEqual(["", "", "picker", "pick", ""]);
+	});
+});
 
 describe("ToolExecutionComponent parity", () => {
 	beforeAll(() => {
@@ -260,6 +389,8 @@ describe("ToolExecutionComponent parity", () => {
 		expect(stripAnsi(component.render(120).join("\n"))).toBe(completed);
 		expect(running).toContain(`Elapsed ${formatted}`);
 		expect(completed).toContain(`Took ${formatted}`);
+		expect(running).not.toContain("\n");
+		expect(completed).not.toContain("\n");
 	});
 
 	// #10549
@@ -741,7 +872,9 @@ describe("ToolExecutionComponent parity", () => {
 				false,
 			);
 
-			const collapsed = stripAnsi(component.render(120).join("\n"));
+			// The outside resource uses an absolute path, which can wrap in deeply nested worktrees.
+			const width = Math.max(120, visibleWidth(scenario.compact) + 32);
+			const collapsed = stripAnsi(component.render(width).join("\n"));
 			expect(collapsed).toContain(scenario.compact);
 			expect(collapsed).not.toContain(scenario.hidden);
 			if (scenario.absent) {

@@ -24,8 +24,14 @@ function formatShellCall(args: { command?: string; timeout?: number } | undefine
 	const commandDisplay = command === null ? invalidArgText(theme) : command ? command : theme.fg("toolOutput", "...");
 	return theme.fg("toolTitle", theme.bold(`${prompt} ${commandDisplay}`)) + timeoutSuffix;
 }
+
+/** A shell timer is metadata, not a second line of command output. */
+export class ShellResult extends Container {
+	inlineParts?: string[];
+}
+
 function rebuildBashResultRenderComponent(
-	component: Container,
+	component: ShellResult,
 	result: {
 		content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
 		details?: BashToolDetails;
@@ -35,6 +41,7 @@ function rebuildBashResultRenderComponent(
 	timerText: string | undefined,
 ): void {
 	component.clear();
+	component.inlineParts = undefined;
 
 	let output = getTextOutput(result as any, showImages).trim();
 	const truncation = result.details?.truncation;
@@ -46,11 +53,17 @@ function rebuildBashResultRenderComponent(
 		}
 	}
 
+	const hasBody = output && (options.isPartial || output.includes("\n"));
+	if (!options.expanded && !hasBody && !truncation?.truncated && !fullOutputPath) {
+		component.inlineParts = [];
+	}
+
 	if (output) {
 		const styledOutput = output
 			.split("\n")
 			.map((line) => theme.fg("toolOutput", line))
 			.join("\n");
+		component.inlineParts?.push(styledOutput);
 
 		if (options.expanded) {
 			component.addChild(new Text(`\n${styledOutput}`, 0, 0));
@@ -86,7 +99,11 @@ function rebuildBashResultRenderComponent(
 		component.addChild(new Text(`\n${theme.fg("warning", `[${warnings.join(". ")}]`)}`, 0, 0));
 	}
 
-	if (timerText) component.addChild(new Text(`\n${theme.fg("muted", timerText)}`, 0, 0));
+	if (timerText) {
+		const timer = theme.fg("muted", timerText);
+		component.inlineParts?.push(timer);
+		component.addChild(new Text(`\n${timer}`, 0, 0));
+	}
 }
 
 /** Shell renderers are shared by bash and powershell, which differ only in the prompt they display. */
@@ -100,7 +117,7 @@ export function createShellRenderers(prompt: string): Pick<ToolDefinition<any, a
 		},
 		renderResult(result, options, _theme, context) {
 			const timerText = toolTimerText(context, options.isPartial);
-			const component = (context.lastComponent as Container | undefined) ?? new Container();
+			const component = (context.lastComponent as ShellResult | undefined) ?? new ShellResult();
 			rebuildBashResultRenderComponent(component, result as any, options, context.showImages, timerText);
 			component.invalidate();
 			return component;
