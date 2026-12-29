@@ -8,7 +8,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { AgentMessage, ThinkingLevel } from "@leo-labs-ai/pi-agent-core";
-import { type AuthEvent, type AuthPrompt, getPromptCacheTtlMs } from "@leo-labs-ai/pi-ai";
+import type { AuthEvent, AuthPrompt } from "@leo-labs-ai/pi-ai";
 import {
 	type AssistantMessage,
 	type ImageContent,
@@ -4373,7 +4373,7 @@ export class InteractiveMode {
 		if (miss) this.addCacheMissNotice(miss, message);
 	}
 
-	private addCacheMissNotice(miss: CacheMiss, message: Pick<AssistantMessage, "provider" | "model">): void {
+	private addCacheMissNotice(miss: CacheMiss, message: AssistantMessage): void {
 		if (miss.missedTokens < 20_000 && miss.missedCost < 0.1) return;
 
 		const cost = miss.missedCost >= 0.01 ? ` (est. $${miss.missedCost.toFixed(2)} extra)` : "";
@@ -4382,9 +4382,7 @@ export class InteractiveMode {
 		if (miss.modelChanged) {
 			label = "Cache miss after model switch";
 		} else {
-			// A replayed message may belong to a different model than the current selection.
-			const model = this.session.modelRuntime.getModel(message.provider, message.model);
-			const ttlMs = model && getPromptCacheTtlMs(model, undefined);
+			const ttlMs = this.session.modelRuntime.getRequestCacheTtlMs(message);
 			const minutes = Math.round(miss.idleMs / 60_000);
 			if (ttlMs === undefined && miss.idleMs >= 60_000) {
 				label = `Cache miss (${minutes}m since last request)`;
