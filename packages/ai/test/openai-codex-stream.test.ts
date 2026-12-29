@@ -14,6 +14,7 @@ import {
 } from "../src/api/openai-codex-responses.ts";
 import type { Api, Context, Model } from "../src/types.ts";
 import { formatUserAgent } from "../src/utils/identity.ts";
+import { isRetryableAssistantError, retryAssistantCall } from "../src/utils/retry.ts";
 import { normalizeContext } from "../src/utils/transcript.ts";
 
 const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
@@ -436,33 +437,16 @@ describe("openai-codex streaming", () => {
 		expect(result.stopReason).toBe("length");
 	});
 
-	it("aborts SSE fetch after the configured HTTP timeout when response headers do not arrive", async () => {
-		const token = mockToken();
-
-		const fetchMock = vi.fn((input: string | URL, init?: RequestInit) => {
-			const url = typeof input === "string" ? input : input.toString();
-			if (url !== "https://chatgpt.com/backend-api/codex/responses") {
-				throw new Error(`Unexpected URL: ${url}`);
-			}
-
+	describe("SSE response headers", () => {
+		const options = { apiKey: mockToken(), transport: "sse" as const, timeoutMs: 10 };
+		const stalledFetch: typeof fetch = async (_input, init) => {
 			const signal = init?.signal;
-			if (!signal) {
-				throw new Error("Expected SSE fetch to receive an abort signal");
-			}
-
+			if (!signal) throw new Error("Expected SSE fetch to receive an abort signal");
+			signal.throwIfAborted();
 			return new Promise<Response>((_, reject) => {
-				const onAbort = () => {
-					const reason = signal.reason;
-					reject(reason instanceof Error ? reason : new Error("SSE fetch aborted"));
-				};
-				if (signal.aborted) {
-					onAbort();
-					return;
-				}
-				signal.addEventListener("abort", onAbort, { once: true });
+				signal.addEventListener("abort", () => reject(signal.reason), { once: true });
 			});
-		});
-		vi.stubGlobal("fetch", fetchMock);
+		};
 
 		const model: Model<"openai-codex-responses"> = {
 			id: "gpt-5.1-codex",
@@ -481,15 +465,78 @@ describe("openai-codex streaming", () => {
 			messages: [{ role: "user", content: "Say hello", timestamp: Date.now() }],
 		});
 
-		const result = await streamOpenAICodexResponses(model, context, {
-			apiKey: token,
-			transport: "sse",
-			timeoutMs: 10,
-		}).result();
+		it("aborts a stalled fetch at the configured HTTP timeout without hidden retries", async () => {
+			const fetch = vi.fn(stalledFetch);
+			const result = await streamOpenAICodexResponses(model, context, { ...options, fetch }).result();
 
-		expect(fetchMock).toHaveBeenCalledTimes(1);
-		expect(result.stopReason).toBe("error");
-		expect(result.errorMessage).toBe("Codex SSE response headers timed out after 10ms");
+			expect(fetch).toHaveBeenCalledTimes(1);
+			expect(fetch.mock.calls[0][0]).toBe("https://chatgpt.com/backend-api/codex/responses");
+			expect(result.stopReason).toBe("error");
+			expect(result.errorMessage).toContain("Codex SSE response headers timed out after 10ms");
+		});
+
+		// Regression for leo-labs-ai/pi-mono#476: Pi displays the final error after retry exhaustion.
+		it("keeps actionable Codex timeout details after repeated header stalls", async () => {
+			const fetch = vi.fn(stalledFetch);
+			const onResponse = vi.fn();
+			const onRetryFinished = vi.fn();
+			const result = await retryAssistantCall(
+				() => streamSimpleOpenAICodexResponses(model, context, { ...options, fetch, onResponse }).result(),
+				{ enabled: true, maxRetries: 3, baseDelayMs: 0 },
+				undefined,
+				{ onRetryFinished },
+			);
+
+			expect(fetch).toHaveBeenCalledTimes(4);
+			expect(onResponse).not.toHaveBeenCalled();
+			expect(onRetryFinished).toHaveBeenCalledWith(false, 3, result.errorMessage);
+			expect(result.errorMessage).toContain("Codex SSE response headers timed out after 10ms");
+			expect(result.errorMessage).toContain("openai-codex");
+			expect(result.errorMessage).toContain("proxy");
+			expect(result.errorMessage).toContain("timeoutMs");
+		});
+
+		it("keeps a custom endpoint private and retryable even if its name contains billing", async () => {
+			const custom = { ...model, provider: "billing-proxy", baseUrl: "https://example.org/private-path" };
+			const result = await streamOpenAICodexResponses(custom, context, {
+				...options,
+				fetch: stalledFetch,
+			}).result();
+
+			expect(result.errorMessage).toContain("configured Codex endpoint");
+			expect(result.errorMessage).not.toMatch(/example\.org|private-path|chatgpt\.com/);
+			expect(isRetryableAssistantError(result)).toBe(true);
+		});
+
+		it("does not retry or label caller cancellation as a header timeout", async () => {
+			const controller = new AbortController();
+			const fetch = vi.fn<typeof globalThis.fetch>((input, init) => {
+				const pending = stalledFetch(input, init);
+				controller.abort();
+				return pending;
+			});
+			const result = await streamOpenAICodexResponses(model, context, {
+				...options,
+				fetch,
+				maxRetries: 1,
+				signal: controller.signal,
+			}).result();
+
+			expect(fetch).toHaveBeenCalledTimes(1);
+			expect(result.stopReason).toBe("aborted");
+			expect(result.errorMessage).toBe("Request was aborted");
+		});
+
+		it("preserves a network failure before the deadline", async () => {
+			const result = await streamOpenAICodexResponses(model, context, {
+				...options,
+				fetch: async () => {
+					throw new TypeError("fetch failed", { cause: new Error("ECONNREFUSED") });
+				},
+			}).result();
+
+			expect(result.errorMessage).toBe("fetch failed: ECONNREFUSED");
+		});
 	});
 
 	it("aborts SSE body reads after response headers arrive", async () => {
