@@ -9,6 +9,8 @@ This package's release notes are split:
 
 ## Unreleased
 
+- Fix: foreground `codemode` scripts now time out after 10 minutes by default so a stuck tool cannot block the turn indefinitely. Set `timeout_ms` for longer scripts. Async timeouts are unchanged ([#734](https://github.com/leo-labs-ai/pi-mono/issues/734)).
+
 - Fix: `/mcp` now shows a recognized network code or transport reason in the server list and details when a connection fails ([#729](https://github.com/leo-labs-ai/pi-mono/issues/729)).
 
 - Default models: `anthropic` defaults to `claude-opus-5-6` and `amazon-bedrock` to `us.anthropic.claude-opus-5-6` (was Claude Opus 5.5). Claude Opus 5.5 stays in the catalog.
