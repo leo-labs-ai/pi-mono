@@ -398,8 +398,10 @@ export class TuiMainScreen extends TuiBase implements TUI {
 				fullRender(true);
 				return;
 			}
-			if (!cursorAtBottom) {
-				firstChanged = hardwareCursorRow;
+			// Native history may be stale after off-screen edits or too short to fill new rows.
+			// Even a net shrink can include growth between frames. Repaint only the live viewport.
+			if (prevViewportTop !== this.previousViewportTop) {
+				firstChanged = prevViewportTop;
 				lastChanged = newLines.length - 1;
 			}
 		}

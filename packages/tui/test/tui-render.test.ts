@@ -605,6 +605,41 @@ describe("TUI resize handling", () => {
 		});
 	});
 
+	// Regression: leo-labs-ai/pi-mono#624. Off-screen edits don't rewrite native scrollback.
+	for (const { scrollback, heights } of [
+		{ scrollback: 100, heights: [9] },
+		{ scrollback: 1, heights: [9] },
+		{ scrollback: 1, heights: [2, 5] }, // Growth between renders can look like a shrink.
+	]) {
+		it(`restores current rows after resizing to ${heights.join(" then ")} with scrollback ${scrollback}`, async (t) => {
+			await withEnv({ TERMUX_VERSION: undefined }, async () => {
+				const terminal = new LoggingVirtualTerminal(40, 6);
+				getXterm(terminal).options.scrollback = scrollback;
+				const tui = new TuiMainScreen(terminal);
+				t.after(() => tui.stop());
+				const component = new TestComponent();
+				component.lines = Array.from({ length: 20 }, (_, i) => `Line ${i}`);
+				tui.addChild(component);
+				tui.start();
+				await terminal.waitForRender();
+
+				component.lines[13] = "Updated";
+				tui.renderNow();
+				await terminal.flush();
+				terminal.clearWrites();
+				for (const height of heights) terminal.resize(40, height);
+				await terminal.waitForRender();
+
+				assert.doesNotMatch(terminal.getWrites(), /\x1b\[[23]J|Line 0/);
+				assert.deepStrictEqual(terminal.getViewport(), component.lines.slice(-terminal.rows));
+				component.lines.push("Next line");
+				tui.renderNow();
+				await terminal.flush();
+				assert.deepStrictEqual(terminal.getViewport(), component.lines.slice(-terminal.rows));
+			});
+		});
+	}
+
 	it("repaints the footer when shrinking can trim rows below the cursor", async (t) => {
 		await withEnv({ TERMUX_VERSION: undefined }, async () => {
 			const terminal = new LoggingVirtualTerminal(40, 26);
