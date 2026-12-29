@@ -99,6 +99,36 @@ describe("#610 compaction effort", () => {
 		},
 	);
 
+	// #610: neither the split-turn heading nor the other summary can replace missing text.
+	const thinkingOnly = fauxAssistantMessage({ type: "thinking", thinking: "Deliberating" });
+	it.each([
+		{ missing: "turn prefix without history", turns: 1, responses: [thinkingOnly] },
+		{ missing: "history", turns: 2, responses: [thinkingOnly, fauxAssistantMessage("Turn summary")] },
+		{
+			missing: "turn prefix after history",
+			turns: 2,
+			responses: [fauxAssistantMessage("History"), fauxAssistantMessage(" \n\t")],
+		},
+	])("keeps the instruction and pin on an empty $missing summary", async ({ turns, responses }) => {
+		const { session, sessionManager } = harness;
+		harness.setResponses([fauxAssistantMessage("First answer"), fauxAssistantMessage("Second answer")]);
+		session.setThinkingLevel("low");
+		await session.prompt("Keep the original plan");
+		if (turns === 2) await session.prompt("Continue");
+		session.setThinkingLevel("high");
+		const leaf = sessionManager.getLeafId();
+		const messages = structuredClone(session.messages);
+
+		harness.setResponses(responses);
+		await expect(session.compact()).rejects.toThrow("no summary text");
+		expect(sessionManager.getLeafId()).toBe(leaf);
+		expect(session.messages).toEqual(messages);
+
+		harness.setResponses([summary, summary]);
+		await session.compact();
+		expect(efforts).toEqual(turns === 1 ? ["low"] : ["low", "low"]);
+	});
+
 	it("keeps an off pin even when later replies used thinking", async () => {
 		const { session } = harness;
 		harness.setResponses([fauxAssistantMessage("First"), fauxAssistantMessage("Second"), summary, summary]);

@@ -712,13 +712,22 @@ export function getSummarizationFailure(response: AssistantMessage, label: strin
  */
 export class SummarizationLengthError extends Error {}
 
-function throwSummarizationFailure(response: AssistantMessage, label: string): void {
+function readCompactionSummary(response: AssistantMessage, label: string): { text: string; usage: Usage } {
 	// A provider can abort without signalling the session's controller. Never checkpoint partial text.
 	if (response.stopReason === "aborted") throw new Error("Compaction cancelled");
 	const failure = getSummarizationFailure(response, label);
-	if (!failure) return;
-	if (response.stopReason === "length") throw new SummarizationLengthError(failure);
-	throw new Error(failure);
+	if (failure) {
+		if (response.stopReason === "length") throw new SummarizationLengthError(failure);
+		throw new Error(failure);
+	}
+	if (response.content.some((block) => block.type === "toolCall")) {
+		throw new Error(`${label} attempted to call a tool`);
+	}
+
+	// Check each response before a split-turn heading or the other half can hide missing text.
+	const text = contentText(response.content);
+	if (!text.trim()) throw new Error(`${label} failed: provider returned no summary text`);
+	return { text, usage: response.usage };
 }
 
 /**
@@ -976,14 +985,7 @@ export async function generateSummaryWithUsage(
 
 	const response = await completeSummarization(model, context, completionOptions, streamFn, retry, callbacks);
 
-	throwSummarizationFailure(response, "Summarization");
-	if (response.content.some((block) => block.type === "toolCall")) {
-		throw new Error("Summarization attempted to call a tool");
-	}
-
-	const textContent = contentText(response.content);
-
-	return { text: textContent, usage: response.usage };
+	return readCompactionSummary(response, "Summarization");
 }
 
 // ============================================================================
@@ -1412,13 +1414,5 @@ export async function generateTurnPrefixSummary(
 		callbacks,
 	);
 
-	throwSummarizationFailure(response, "Turn prefix summarization");
-	if (response.content.some((block) => block.type === "toolCall")) {
-		throw new Error("Turn prefix summarization attempted to call a tool");
-	}
-
-	return {
-		text: contentText(response.content),
-		usage: response.usage,
-	};
+	return readCompactionSummary(response, "Turn prefix summarization");
 }
