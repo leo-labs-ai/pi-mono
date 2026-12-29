@@ -9,6 +9,8 @@ This package's release notes are split:
 
 ## Unreleased
 
+- Fix: the Bash tool now runs commands when callers provide only a working directory. It leaves the session ID and file unset when no session manager is available ([#344](https://github.com/leo-labs-ai/pi-mono/issues/344)).
+
 - Fix: `/mcp` now shows a recognized network code or transport reason in the server list and details when a connection fails ([#729](https://github.com/leo-labs-ai/pi-mono/issues/729)).
 
 - Default models: `anthropic` defaults to `claude-opus-5-6` and `amazon-bedrock` to `us.anthropic.claude-opus-5-6` (was Claude Opus 5.5). Claude Opus 5.5 stays in the catalog.
