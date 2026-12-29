@@ -12,6 +12,12 @@ describe("codemode syntax diagnostics", () => {
 	// #614: a markdown code span closes the report's template before tools.write can run.
 	test.each([
 		["code", 6],
+		["key=value", 6],
+		["foo();", 6],
+		["git log --format=%s", 6],
+		["const x = 1;", 6],
+		["--output report.md", 6],
+		["./run --help", 7],
 		["--help", 6],
 		["--dry-run", 6],
 		["./src/config.ts", 7],
@@ -72,7 +78,7 @@ describe("codemode syntax diagnostics", () => {
 	});
 
 	// #614: the location is useful even when a missing separator or operator is not a quoting problem.
-	test.each(['const m = "ok"const x = 1;', "const m = `sum ${x y}`;"])(
+	test.each(['const m = "ok"const x = 1;', 'const m = "ok"console.log("done");', "const m = `sum ${x y}`;"])(
 		"shows the caret without quoting advice for %s",
 		async (code) => {
 			const { output } = await run(code);

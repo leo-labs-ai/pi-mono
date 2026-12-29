@@ -26,11 +26,14 @@ export function syntaxHint(code: string, stack: string): string {
 	if (column < 0 || column >= bytes.length) return "";
 	const before = bytes.toString("utf8", 0, column);
 	const after = line.slice(before.length);
-	// QuickJS points at the flag but may already have consumed the first dot of a relative path.
-	const markdown = /`\.?$/.test(before) && /^`(?:--|\.\.?\/)[^`\s]+`/.test(line.slice(before.lastIndexOf("`")));
 	const adjacent = /[`'"]$/.test(before) && /^[\p{ID_Start}$0-9]/u.test(after);
+	// Markdown spans can contain JS separators. QuickJS may already have consumed a relative path's first dot.
+	const markdown =
+		/`\.?$/.test(before) &&
+		(adjacent || /^`(?:--|\.\.?\/)/.test(line.slice(before.lastIndexOf("`")))) &&
+		after.includes("`");
 	const premature =
-		(adjacent && (before.endsWith("```") || /^[^;=`'"]*[`'"]/.test(after))) ||
+		(adjacent && (before.endsWith("```") || /^[^;(=`'"]*[`'"]/.test(after))) ||
 		(/[`'"]$/.test(before.trimEnd()) && (/^[@#]/.test(after) || /^\w+\s*[`'"]/.test(after)));
 	const unterminated = message === "SyntaxError: unexpected end of string" && /^[`'"]/.test(after);
 	const shell =
