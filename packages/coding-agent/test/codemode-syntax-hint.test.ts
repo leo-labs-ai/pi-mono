@@ -10,11 +10,18 @@ async function run(code: string) {
 
 describe("codemode syntax diagnostics", () => {
 	// #614: a markdown code span closes the report's template before tools.write can run.
-	test("points to an unescaped backtick in a long report and suggests a safe alternative", async () => {
+	test.each([
+		["code", 6],
+		["--help", 6],
+		["--dry-run", 6],
+		["./src/config.ts", 7],
+		["../README.md", 7],
+	] as const)("points to an unescaped backtick around %s in a long report", async (span, column) => {
+		const line = `Use \`${span}\` here.\`;`;
 		const code =
 			"const content = `# Report\n" +
 			"Detail\n".repeat(140) +
-			"Use `code` here.`;\nawait tools.write({ path: 'report.md', content });";
+			`${line}\nawait tools.write({ path: 'report.md', content });`;
 		const { result, output } = await run(code);
 		expect(result.isError).toBe(true);
 		expect(result.details.calls).toEqual([]);
@@ -22,7 +29,7 @@ describe("codemode syntax diagnostics", () => {
 		expect(output).toContain("No tool calls were made.");
 		expect(output).toContain("unescaped backtick");
 		expect(output).toContain("write tool outside codemode");
-		expect(output).toContain("Use `code` here.`;\n     ^");
+		expect(output).toContain(`${line}\n${" ".repeat(column - 1)}^`);
 	});
 
 	test.each([
@@ -35,6 +42,7 @@ describe("codemode syntax diagnostics", () => {
 		"const text = 'unfinished\";",
 		'const text = `unfinished";',
 		"const text = `shell ${name:-default}`;",
+		"const text = `echo ${arr[@]}`;",
 	])("recognizes a likely delimiter problem in %s", async (code) => {
 		const { output } = await run(code);
 		expect(output).toContain("SyntaxError:");
@@ -63,7 +71,21 @@ describe("codemode syntax diagnostics", () => {
 		expect(output).not.toContain("end`;");
 	});
 
+	// #614: the location is useful even when a missing separator or operator is not a quoting problem.
+	test.each(['const m = "ok"const x = 1;', "const m = `sum ${x y}`;"])(
+		"shows the caret without quoting advice for %s",
+		async (code) => {
+			const { output } = await run(code);
+			expect(output).toContain("SyntaxError:");
+			expect(output).toContain(`${code}\n`);
+			expect(output).toMatch(/\n +\^/);
+			expect(output).not.toContain("Hint:");
+		},
+	);
+
 	test.each([
+		"const content = `ok`--;",
+		"const content = `ok`./foo/;",
 		"const content = `ok`; foo(;",
 		"const content = `ok` const x = 1;",
 		"const text = 'a `'; const = ;",
@@ -78,15 +100,17 @@ describe("codemode syntax diagnostics", () => {
 		expect(output).not.toContain("evaluated code");
 	});
 
-	test.each(['store("h", `const s = "a\\nb"; s`); return eval(load("h"));', 'new Function("const = ;")'])(
-		"identifies evaluated source without blaming the outer script: %s",
-		async (code) => {
-			const { output } = await run(code);
-			expect(output).toContain("at <input>:");
-			expect(output).toContain("in evaluated code");
-			expect(output).not.toContain("unescaped backtick");
-		},
-	);
+	test.each([
+		'store("h", `const s = "a\\nb"; s`); return eval(load("h"));',
+		'new Function("const = ;")',
+		'(0,eval)("const = ;")',
+		`eval("eval('const = ;')")`,
+	])("identifies evaluated source without blaming the outer script: %s", async (code) => {
+		const { output } = await run(code);
+		expect(output).toContain("at <input>:");
+		expect(output).toContain("in evaluated code");
+		expect(output).not.toContain("unescaped backtick");
+	});
 
 	test("keeps output before a runtime failure", async () => {
 		const { output } = await run('text(`done`); throw new Error("stop");');
