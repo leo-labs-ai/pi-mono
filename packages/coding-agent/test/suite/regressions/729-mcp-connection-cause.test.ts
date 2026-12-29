@@ -11,6 +11,15 @@ it.each([
 		expected: "fetch failed: ECONNREFUSED",
 	},
 	{
+		// Node fetch reports this when an HTTPS URL points to a plain HTTP server.
+		failure: new TypeError("fetch failed", {
+			cause: Object.assign(new Error("wrong version number\nlease=private"), {
+				code: "ERR_SSL_WRONG_VERSION_NUMBER",
+			}),
+		}),
+		expected: "fetch failed: ERR_SSL_WRONG_VERSION_NUMBER",
+	},
+	{
 		failure: new Error("fetch failed", { cause: new Error("socket hang up\nAuthorization: Bearer private") }),
 		expected: "fetch failed: socket hang up",
 	},
