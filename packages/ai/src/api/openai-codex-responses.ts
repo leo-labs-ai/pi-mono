@@ -452,6 +452,8 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 			let response: Response | undefined;
 			let lastError: Error | undefined;
 			const maxRetries = options?.maxRetries ?? DEFAULT_MAX_RETRIES;
+			const notifyResponse = (reply: Response) =>
+				options?.onResponse?.({ status: reply.status, headers: headersToRecord(reply.headers) }, model);
 
 			for (let attempt = 0; attempt <= maxRetries; attempt++) {
 				if (options?.signal?.aborted) {
@@ -477,19 +479,15 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 					} finally {
 						combinedSignal.cleanup();
 					}
-					await options?.onResponse?.(
-						{ status: response.status, headers: headersToRecord(response.headers) },
-						model,
-					);
+					// Once the server rejects this body, even a failed observer or diagnostic must not resend it.
+					if (response.status === 413) break;
+					await notifyResponse(response);
 
 					if (response.ok) {
 						break;
 					}
 
 					const errorText = await response.text();
-					if (response.status === 413) {
-						throw codexRequestTooLarge(httpBody, httpBodyJson, compressedBody?.byteLength, errorText);
-					}
 					if (attempt < maxRetries && isRetryableError(response.status, errorText)) {
 						const retryAfterDelayMs = getRetryAfterDelayMs(response.headers);
 						const delayMs =
@@ -519,7 +517,6 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 					if (
 						attempt < maxRetries &&
 						!(lastError instanceof RetryDelayExceededError) &&
-						!(lastError instanceof CodexRequestTooLargeError) &&
 						!lastError.message.includes("usage limit")
 					) {
 						const delayMs = BASE_DELAY_MS * 2 ** attempt;
@@ -530,6 +527,21 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 				}
 			}
 
+			if (response?.status === 413) {
+				try {
+					await notifyResponse(response);
+				} catch {
+					// Keep the server's size diagnosis even if the observer failed.
+				}
+				let errorText = "";
+				try {
+					if (!options?.signal?.aborted) errorText = await response.text();
+				} catch {
+					// A disconnected server may not send the exact limit.
+				}
+				if (options?.signal?.aborted) throw new Error("Request was aborted");
+				throw codexRequestTooLarge(httpBody, httpBodyJson, compressedBody?.byteLength, errorText);
+			}
 			if (!response?.ok) {
 				throw lastError ?? new Error("Failed after retries");
 			}
@@ -768,9 +780,16 @@ function resolveCodexWebSocketUrl(baseUrl?: string): string {
 	return url.toString();
 }
 
+// onPayload may replace the transcript with opaque wire data, including an array of primitives.
+function isTranscriptInput(input: unknown): input is ResponseInput {
+	return (
+		Array.isArray(input) &&
+		input.every((item: unknown) => item !== null && typeof item === "object" && ("role" in item || "type" in item))
+	);
+}
+
 function omitDuplicateHistoricalToolImages(input: ResponseInput | undefined): ResponseInput | undefined {
-	// onPayload may replace the body with a custom wire format.
-	if (!Array.isArray(input)) return input;
+	if (!isTranscriptInput(input)) return input;
 	const lastUser = input.findLastIndex((item) => "role" in item && item.role === "user");
 	if (lastUser <= 0) return input;
 	const laterImages = new Map<string, string>();
@@ -1749,24 +1768,36 @@ async function processWebSocketStream(
 // Error Handling
 // ============================================================================
 
-class CodexRequestTooLargeError extends Error {}
-
 function codexRequestTooLarge(
 	body: RequestBody,
 	json: string,
 	compressedBytes: number | undefined,
 	response: string,
-): CodexRequestTooLargeError {
+): Error {
+	const bytes = new TextEncoder().encode(json).byteLength;
+	const limit = /\b8 MiB limit\b/i.test(response) ? "the 8 MiB limit" : "the server's size limit";
+	const wireSize = compressedBytes === undefined ? "" : ` (${compressedBytes} bytes sent with zstd)`;
+	let breakdown = "";
+	try {
+		breakdown = `Largest parts: ${largestRequestParts(body, bytes)}. `;
+	} catch {
+		// A custom payload may not serialize twice. The sent JSON still gives the exact total.
+	}
+	return new Error(
+		`Codex SSE API error (413): Request exceeds ${limit}; JSON request body: ${bytes} bytes${wireSize}. ` +
+			`${breakdown}Start a new session with a short recap, or retry with smaller inputs or attachments.`,
+	);
+}
+
+function largestRequestParts(body: RequestBody, bytes: number): string {
 	const encoder = new TextEncoder();
-	const bytes = encoder.encode(json).byteLength;
 	const contributors = new Map<string, number>();
 	for (const key of ["instructions", "tools"] as const) {
 		if (body[key] !== undefined) contributors.set(key, encoder.encode(JSON.stringify(body[key])).byteLength);
 	}
-	// Custom payloads may use a string input rather than the normal transcript array.
-	if (Array.isArray(body.input)) {
+	if (isTranscriptInput(body.input)) {
 		for (const item of body.input) {
-			const kind = "role" in item ? `${item.role} message` : (item.type ?? "input item");
+			const kind = requestInputKind(item);
 			const itemBytes = encoder.encode(JSON.stringify(item)).byteLength;
 			contributors.set(kind, (contributors.get(kind) ?? 0) + itemBytes);
 		}
@@ -1775,17 +1806,17 @@ function codexRequestTooLarge(
 	}
 	const counted = [...contributors.values()].reduce((total, size) => total + size, 0);
 	contributors.set("other fields and JSON structure", Math.max(0, bytes - counted));
-	const largest = [...contributors.entries()]
+	return [...contributors.entries()]
 		.sort((a, b) => b[1] - a[1])
 		.slice(0, 3)
 		.map(([kind, size]) => `${kind}: ${size} bytes`)
 		.join(", ");
-	const limit = /\b8 MiB limit\b/i.test(response) ? "the 8 MiB limit" : "the server's size limit";
-	const wireSize = compressedBytes === undefined ? "" : ` (${compressedBytes} bytes sent with zstd)`;
-	return new CodexRequestTooLargeError(
-		`Codex SSE API error (413): Request exceeds ${limit}; JSON request body: ${bytes} bytes${wireSize}. ` +
-			`Largest parts: ${largest}. Start a new session with a short recap, or retry with smaller inputs or attachments.`,
-	);
+}
+
+function requestInputKind(item: ResponseInput[number]): string {
+	if (item.type === "additional_tools") return "tools";
+	if ("role" in item) return `${item.role} message`;
+	return item.type ?? "input item";
 }
 
 async function parseErrorResponse(response: Response): Promise<{ message: string; friendlyMessage?: string }> {

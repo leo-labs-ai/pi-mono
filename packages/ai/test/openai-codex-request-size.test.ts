@@ -67,7 +67,7 @@ function toolHeavyContext(imageLength: number): Context {
 	};
 }
 
-function requestHarness() {
+function requestHarness(requestModel = model) {
 	const sent: string[] = [];
 	const fetch = vi.fn<typeof globalThis.fetch>(async (_, request) => {
 		const body = request?.body;
@@ -101,7 +101,7 @@ function requestHarness() {
 			return preparedBytes;
 		},
 		request: (context: Context, maxRetries = 0) =>
-			stream(model, normalizeContext(context), {
+			stream(requestModel, normalizeContext(context), {
 				apiKey: "fixture",
 				transport: "sse",
 				fetch,
@@ -160,6 +160,91 @@ describe("Codex SSE request size", () => {
 
 		expect(response.errorMessage).toMatch(/function_call_output: \d+ bytes/);
 		expect(harness.sent[0].split("data:image/png;base64,")).toHaveLength(3);
+	});
+
+	// leo-labs-ai/pi-mono#501: the status is final even when the rest of the response fails.
+	it.each(["body", "observer"])("keeps the measured 413 when the %s fails", async (failure) => {
+		const reply = new Response("8 MiB limit", { status: 413 });
+		if (failure === "body") vi.spyOn(reply, "text").mockRejectedValue(new Error("socket closed"));
+		const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(reply);
+		const onResponse = vi.fn(() => {
+			if (failure === "observer") throw new Error("observer failed");
+		});
+		const context = normalizeContext({ messages: [{ role: "user", content: "é", timestamp: 0 }] });
+		const response = await stream(model, context, {
+			apiKey: "fixture",
+			transport: "sse",
+			fetch,
+			maxRetries: 1,
+			onResponse,
+		}).result();
+
+		expect(fetch, response.errorMessage).toHaveBeenCalledTimes(1);
+		expect(onResponse).toHaveBeenCalledTimes(1);
+		const bytes = Buffer.byteLength(String(fetch.mock.calls[0][1]?.body));
+		expect(response.errorMessage).toContain("Codex SSE API error (413)");
+		expect(response.errorMessage).toContain(`JSON request body: ${bytes} bytes`);
+		expect(response.errorMessage).toContain(failure === "body" ? "server's size limit" : "8 MiB limit");
+		expect(isContextOverflow(response)).toBe(true);
+	});
+
+	// leo-labs-ai/pi-mono#501: cancellation takes precedence over a size diagnosis.
+	it("keeps cancellation distinct when reading a 413 body", async () => {
+		const controller = new AbortController();
+		const reply = new Response(null, { status: 413 });
+		vi.spyOn(reply, "text").mockImplementation(async () => {
+			controller.abort();
+			throw controller.signal.reason;
+		});
+		const response = await stream(model, normalizeContext({ messages: [] }), {
+			apiKey: "fixture",
+			transport: "sse",
+			fetch: async () => reply,
+			signal: controller.signal,
+		}).result();
+
+		expect(response.stopReason).toBe("aborted");
+		expect(response.errorMessage).toBe("Request was aborted");
+	});
+
+	// leo-labs-ai/pi-mono#501: hooks may replace the transcript with a custom wire format.
+	it("reports nonstandard input as one opaque part on a 413", async () => {
+		const input = ["custom item"];
+		const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 413 }));
+		const response = await stream(model, normalizeContext({ messages: [] }), {
+			apiKey: "fixture",
+			transport: "sse",
+			fetch,
+			maxRetries: 1,
+			onPayload: () => ({ input }),
+		}).result();
+
+		expect(fetch, response.errorMessage).toHaveBeenCalledTimes(1);
+		expect(response.errorMessage).toContain(`input: ${Buffer.byteLength(JSON.stringify(input))} bytes`);
+		expect(response.errorMessage).not.toContain("custom item");
+		expect(isContextOverflow(response)).toBe(true);
+	});
+
+	// leo-labs-ai/pi-mono#501: additional_tools has a developer role but is not a prompt.
+	it("reports additional tools separately from developer messages", async () => {
+		const harness = requestHarness({
+			...model,
+			id: "gpt-6.2-sol",
+			compat: { ...model.compat, supportsMidConvoSystemMessages: true, supportsAdditionalTools: true },
+		});
+		const response = await harness.request({
+			systemPrompt: "Keep it short.",
+			messages: [{ role: "user", content: "Go", timestamp: 0 }],
+			tools: [{ name: "write", description: "Z".repeat(limit), parameters: Type.Object({}) }],
+		});
+
+		const { input } = JSON.parse(harness.sent[0]);
+		expect(input[0]).toMatchObject({ type: "message", role: "developer" });
+		expect(input[1]).toMatchObject({ type: "additional_tools", role: "developer" });
+		expect(response.errorMessage).toContain(`tools: ${Buffer.byteLength(JSON.stringify(input[1]))} bytes`);
+		expect(response.errorMessage).toContain(
+			`developer message: ${Buffer.byteLength(JSON.stringify(input[0]))} bytes`,
+		);
 	});
 
 	// leo-labs-ai/pi-mono#501: do not trim user content or retry an unchanged oversized request.
