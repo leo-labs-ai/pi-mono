@@ -390,6 +390,8 @@ export class TuiMainScreen extends TuiBase implements TUI {
 			if (
 				firstChanged !== -1 ||
 				newLines.length !== previousBufferLength ||
+				// With space below the transcript, native history determines which row the cursor lands on.
+				height > newLines.length ||
 				hardwareCursorRow < prevViewportTop ||
 				(height > this.previousHeight && !cursorAtBottom) ||
 				newLines.some(isImageLine)
@@ -400,10 +402,8 @@ export class TuiMainScreen extends TuiBase implements TUI {
 			}
 			// Native history may be stale after off-screen edits or too short to fill new rows.
 			// Even a net shrink can include growth between frames. Repaint only the live viewport.
-			if (prevViewportTop !== this.previousViewportTop) {
-				firstChanged = prevViewportTop;
-				lastChanged = newLines.length - 1;
-			}
+			firstChanged = prevViewportTop;
+			lastChanged = newLines.length - 1;
 		}
 		if (firstChanged !== -1) {
 			const expandedRange = this.expandChangedRangeForKittyImages(firstChanged, lastChanged, newLines);

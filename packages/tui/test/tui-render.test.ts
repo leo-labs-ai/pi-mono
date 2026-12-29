@@ -640,6 +640,49 @@ describe("TUI resize handling", () => {
 		});
 	}
 
+	// Regression: leo-labs-ai/pi-mono#624. Native history can have extra rows or lose rows between frames.
+	for (const { name, count, scrollback, removeIndex, heights } of [
+		{ name: "an off-screen deletion", count: 20, scrollback: 100, removeIndex: 13, heights: [22] },
+		{ name: "a shrink that exhausts scrollback", count: 6, scrollback: 1, heights: [2, 9] },
+	]) {
+		it(`aligns the transcript and cursor when growing past the last line after ${name}`, async (t) => {
+			await withEnv({ TERMUX_VERSION: undefined }, async () => {
+				const terminal = new VirtualTerminal(40, 6);
+				getXterm(terminal).options.scrollback = scrollback;
+				const tui = new TuiMainScreen(terminal);
+				t.after(() => tui.stop());
+				const component = new TestComponent();
+				const render = async (lines: string[]) => {
+					component.lines = [...lines];
+					component.lines[lines.length - 1] += CURSOR_MARKER;
+					tui.renderNow();
+					await terminal.flush();
+					return { rows: terminal.getViewport(), cursor: terminal.getCursorPosition() };
+				};
+				tui.addChild(component);
+				tui.start();
+				const lines = Array.from({ length: count }, (_, i) => `Line ${i}`);
+				await render(lines);
+				if (removeIndex !== undefined) {
+					lines.splice(removeIndex, 1);
+					await render(lines);
+				}
+
+				for (const height of heights) terminal.resize(40, height);
+				const afterResize = await render(lines);
+				const afterAppend = await render([...lines, "Next"]);
+				const lastRow = lines.length - 1;
+				assert.deepStrictEqual(
+					{ afterResize, afterAppend },
+					{
+						afterResize: { rows: [...lines, "", "", ""], cursor: { x: lines[lastRow].length, y: lastRow } },
+						afterAppend: { rows: [...lines, "Next", "", ""], cursor: { x: 4, y: lines.length } },
+					},
+				);
+			});
+		});
+	}
+
 	it("repaints the footer when shrinking can trim rows below the cursor", async (t) => {
 		await withEnv({ TERMUX_VERSION: undefined }, async () => {
 			const terminal = new LoggingVirtualTerminal(40, 26);
