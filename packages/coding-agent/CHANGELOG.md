@@ -13,6 +13,8 @@ This package's release notes are split:
 
 - Session-backed runs reuse logged messages until a hook or the final event needs the full run list, instead of building a second list throughout long headless runs ([#332](https://github.com/leo-labs-ai/pi-mono/issues/332)).
 
+- TUI: compact tool calls now show the argument, status, and short result on one line when they fit. Errors and streamed output keep their own lines. Expanded views and shortcuts are unchanged ([#436](https://github.com/leo-labs-ai/pi-mono/issues/436)).
+
 - Fix: `/mcp` now shows a recognized network code or transport reason in the server list and details when a connection fails ([#729](https://github.com/leo-labs-ai/pi-mono/issues/729)).
 
 - Cache miss notices use the model's declared cache lifetime, show elapsed time separately when the lifetime is unknown, and label extra cost as an estimate ([#735](https://github.com/leo-labs-ai/pi-mono/issues/735)).
