@@ -406,6 +406,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	};
 
 	const agent = new Agent({
+		getMessageLog: () => sessionManager.getMessageLog(),
 		initialState: {
 			systemPrompt: "",
 			model,
