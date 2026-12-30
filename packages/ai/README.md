@@ -1029,7 +1029,7 @@ if (model.reasoning) {
 const response = await models.completeSimple(model, {
   messages: [{ role: 'user', content: 'Solve: 2x + 5 = 13', timestamp: Date.now() }]
 }, {
-  reasoning: 'medium'  // 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+  reasoning: 'medium'  // 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'persistent'
 });
 
 // Access thinking and text blocks
@@ -1042,7 +1042,7 @@ for (const block of response.content) {
 }
 ```
 
-`xhigh` and `max` are model-specific, opt-in levels. Use `getSupportedThinkingLevels(model)` to determine whether a concrete model exposes either level; models such as GPT-5.6 can expose both.
+`xhigh`, `max`, and `persistent` require model support. Check `getSupportedThinkingLevels(model)` before offering them. Reserve `persistent` for explicit selection on compatible Responses models. A turn can run for hours and use a large share of a subscription.
 
 ### Provider-Specific Options (stream/complete)
 
@@ -1382,7 +1382,7 @@ Custom models can carry `headers` (e.g. proxies behind bot detection) and `compa
 
 Some OpenAI-compatible servers do not understand the `developer` role used for reasoning-capable models. For those providers, set `compat.supportsDeveloperRole` to `false` so the system prompt is sent as a `system` message instead. If the server also does not support `reasoning_effort`, set `compat.supportsReasoningEffort` to `false` too. This commonly applies to Ollama, vLLM, SGLang, and similar OpenAI-compatible servers.
 
-Use model-level `thinkingLevelMap` to describe model-specific thinking controls. Keys are pi thinking levels (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Missing standard levels through `high` use provider defaults; `xhigh` and `max` are opt-in and require a non-null map entry. String values are sent to the provider, `null` marks a level unsupported, and maps may skip levels.
+Use model-level `thinkingLevelMap` to describe model-specific thinking controls. Keys are Pi thinking levels (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `persistent`). Missing standard levels through `high` use provider defaults. `xhigh` and `max` require a non-null map entry. String values specify provider efforts, `null` marks a level unsupported, and maps may skip levels. Declare `persistent: "persistent"` only for compatible Responses models. Pi never promotes an ordinary effort to Persistent.
 
 ```typescript
 const ollamaReasoningModel: Model<'openai-completions'> = {

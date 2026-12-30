@@ -111,3 +111,15 @@ export function configureHttpDispatcher(timeoutMs: number = DEFAULT_HTTP_IDLE_TI
 		installedGlobalFetch = globalThis.fetch;
 	}
 }
+
+/** Override header and body idle limits for one request, retaining the user's proxy and connection pool. */
+export function withHttpIdleTimeout(timeoutMs: number, fetch = globalThis.fetch): typeof globalThis.fetch {
+	const dispatcher = undici
+		.getGlobalDispatcher()
+		.compose(
+			(dispatch) => (options, handler) =>
+				dispatch({ ...options, headersTimeout: timeoutMs, bodyTimeout: timeoutMs }, handler),
+		);
+	// RequestInit describes Node's bundled undici. Pi installs npm undici with its own dispatcher type.
+	return (input, init) => fetch(input, Object.assign({ ...init }, { dispatcher }));
+}

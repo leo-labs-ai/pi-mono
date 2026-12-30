@@ -30,6 +30,10 @@ Run `/model` to search available models. The picker shows models whose providers
 
 Run `/thinking` to select the thinking level for the current model. Press `Ctrl+S` there to save the startup level. Pi limits the choices to levels supported by the selected model.
 
+Use `/thinking persistent` or `--thinking persistent` for long-running reasoning. It can consume a large share of your subscription. `Shift+Tab` skips it. To save it for a single model, use `/settings` → **Default thinking level per model**. The [Persistent timeout](settings.md#network-and-retries) defaults to 24 hours.
+
+The personal ClawRouter Responses models `gpt-6.3-astra` and `gpt-6.3-astra-200k` offer Persistent. Other compatible Responses models must explicitly declare `"persistent": "persistent"` in `thinkingLevelMap`. Set `"persistent": null` to hide it. Unsupported models use their highest ordinary level.
+
 `Ctrl+P` cycles through available models. Use `/scoped-models` to control that cycle and save the selection, or configure model patterns through [Settings](settings.md#model-cycling).
 
 A session records model and thinking-level changes. Resuming the session restores them without changing defaults for new sessions.
@@ -113,7 +117,7 @@ Choose the conservative end of any published range. A model without a lifetime f
 
 ### Configure sampling by thinking level
 
-OpenAI-compatible APIs support free-form `samplingParams` model defaults and `samplingParamsByThinkingLevel` overrides. The latter uses Pi thinking-level keys (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`), not provider values from `thinkingLevelMap`:
+OpenAI-compatible APIs support free-form `samplingParams` model defaults and `samplingParamsByThinkingLevel` overrides. Use Pi thinking-level keys (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, and `persistent`) for the overrides.
 
 ```json
 {
@@ -154,7 +158,7 @@ By default, a `/thinking` change mid-session changes the request-level effort, w
 { "id": "gpt-6-luna-200k", "api": "openai-responses", "compat": { "supportsMidConvoEffort": true } }
 ```
 
-The flag is off by default. An endpoint that does not accept the item rejects the request, so enable it only after a test request succeeds. On the OpenAI APIs, switching reasoning off (`none`) is not covered: OpenAI does not document `none` in `configuration_update`, so turning reasoning off and on again still invalidates the cache.
+The flag is off by default. An endpoint that does not accept the item rejects the request, so enable it only after a test request succeeds. On the OpenAI APIs, switching reasoning off (`none`) is not covered: OpenAI does not document `none` in `configuration_update`, so turning reasoning off and on again still invalidates the cache. Persistent always sets `reasoning.effort` directly so the gateway can recognize it.
 
 ## Use classifier models
 

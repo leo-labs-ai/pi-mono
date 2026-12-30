@@ -75,6 +75,8 @@ import {
 	buildBaseOptions,
 	clampMaxTokensToContext,
 	clampReasoning,
+	thinkingBudgetForLevel,
+	thinkingBudgetLevel,
 } from "./simple-options.ts";
 import {
 	hasExceededStrictToolLimits,
@@ -618,7 +620,7 @@ export const streamSimple: StreamFunction<"bedrock-converse-stream", SimpleStrea
 			reasoning: options.reasoning,
 			thinkingBudgets: {
 				...(options.thinkingBudgets || {}),
-				[clampReasoning(options.reasoning)!]: Math.min(adjusted.thinkingBudget, Math.max(0, maxTokens - 1024)),
+				[thinkingBudgetLevel(options.reasoning)]: Math.min(adjusted.thinkingBudget, Math.max(0, maxTokens - 1024)),
 			},
 		} satisfies BedrockOptions);
 	}
@@ -1312,7 +1314,8 @@ function buildAdditionalModelRequestFields(
 	model: Model<"bedrock-converse-stream">,
 	options: BedrockOptions,
 ): Record<string, any> | undefined {
-	if (!options.reasoning || !model.reasoning) {
+	const reasoning = clampReasoning(options.reasoning);
+	if (!reasoning || !model.reasoning) {
 		return undefined;
 	}
 
@@ -1332,31 +1335,16 @@ function buildAdditionalModelRequestFields(
 						...(display !== undefined ? { display } : {}),
 						...(useBlockBinding ? { block_binding: { prefix_mismatch_behavior: "drop_block" } } : {}),
 					},
-					output_config: { effort: mapThinkingLevelToEffort(model, options.reasoning) },
+					output_config: { effort: mapThinkingLevelToEffort(model, reasoning) },
 					...(useBlockBinding ? { anthropic_beta: [THINKING_BINDING_CONTROLS_BETA] } : {}),
 				}
-			: (() => {
-					const defaultBudgets: Record<ThinkingLevel, number> = {
-						minimal: 1024,
-						low: 2048,
-						medium: 8192,
-						high: 16384,
-						xhigh: 16384, // Budget-based Claude clamps extended levels to high
-						max: 16384,
-					};
-
-					// Custom budgets only cover token-based levels through high.
-					const level = options.reasoning === "xhigh" || options.reasoning === "max" ? "high" : options.reasoning;
-					const budget = options.thinkingBudgets?.[level] ?? defaultBudgets[options.reasoning];
-
-					return {
-						thinking: {
-							type: "enabled",
-							budget_tokens: budget,
-							...(display !== undefined ? { display } : {}),
-						},
-					};
-				})();
+			: {
+					thinking: {
+						type: "enabled",
+						budget_tokens: thinkingBudgetForLevel(reasoning, options.thinkingBudgets),
+						...(display !== undefined ? { display } : {}),
+					},
+				};
 
 		if (!supportsAdaptiveThinking(model.id, model.name) && (options.interleavedThinking ?? true)) {
 			result.anthropic_beta = ["interleaved-thinking-2025-05-14"];
@@ -1368,13 +1356,13 @@ function buildAdditionalModelRequestFields(
 	const candidates = getModelMatchCandidates(model.id, model.name);
 
 	if (candidates.some((s) => s.includes("gpt-oss"))) {
-		return { reasoning_effort: OPENAI_GPT_OSS_EFFORT[options.reasoning] };
+		return { reasoning_effort: OPENAI_GPT_OSS_EFFORT[reasoning] };
 	}
 
 	if (candidates.some((s) => s.includes("gpt-"))) {
-		const mapped = model.thinkingLevelMap?.[options.reasoning];
+		const mapped = model.thinkingLevelMap?.[reasoning];
 		return {
-			reasoning: { effort: typeof mapped === "string" ? mapped : OPENAI_GPT_EFFORT[options.reasoning] },
+			reasoning: { effort: mapped ?? OPENAI_GPT_EFFORT[reasoning] },
 		};
 	}
 
@@ -1385,7 +1373,7 @@ type OpenAIGptEffort = "low" | "medium" | "high" | "xhigh" | "max";
 type OpenAIGptOssEffort = "low" | "medium" | "high";
 
 /** OpenAI GPT models (GPT-5.x, GPT-6) take a nested `reasoning.effort` and reject `minimal`. */
-const OPENAI_GPT_EFFORT: Record<ThinkingLevel, OpenAIGptEffort> = {
+const OPENAI_GPT_EFFORT: Record<Exclude<ThinkingLevel, "persistent">, OpenAIGptEffort> = {
 	minimal: "low",
 	low: "low",
 	medium: "medium",
@@ -1395,7 +1383,7 @@ const OPENAI_GPT_EFFORT: Record<ThinkingLevel, OpenAIGptEffort> = {
 };
 
 /** gpt-oss takes a flat `reasoning_effort` and only accepts low, medium and high. */
-const OPENAI_GPT_OSS_EFFORT: Record<ThinkingLevel, OpenAIGptOssEffort> = {
+const OPENAI_GPT_OSS_EFFORT: Record<Exclude<ThinkingLevel, "persistent">, OpenAIGptOssEffort> = {
 	minimal: "low",
 	low: "low",
 	medium: "medium",

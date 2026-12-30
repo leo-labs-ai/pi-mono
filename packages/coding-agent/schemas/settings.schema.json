@@ -745,6 +745,19 @@
       ],
       "description": "HTTP header or body idle timeout in milliseconds; 0 or \"disabled\" disables it."
     },
+    "persistentTimeoutMs": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "type": "string",
+          "const": "disabled"
+        }
+      ],
+      "description": "Request and idle timeout in milliseconds for persistent reasoning only. Defaults to 24 hours. Use 0 or \"disabled\" to disable."
+    },
     "cacheWarming": {
       "anyOf": [
         {
@@ -873,7 +886,8 @@
         "medium",
         "high",
         "xhigh",
-        "max"
+        "max",
+        "persistent"
       ]
     }
   }

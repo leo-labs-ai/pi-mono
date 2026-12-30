@@ -67,7 +67,12 @@ import {
 	type UnsupportedStrictSchemaKeywordCheck,
 } from "./constrained-sampling.ts";
 import { buildCopilotDynamicHeaders, hasCopilotVisionInput } from "./github-copilot-headers.ts";
-import { adjustMaxTokensForThinking, buildBaseOptions, clampMaxTokensToContext } from "./simple-options.ts";
+import {
+	adjustMaxTokensForThinking,
+	buildBaseOptions,
+	clampMaxTokensToContext,
+	clampReasoning,
+} from "./simple-options.ts";
 import {
 	hasExceededStrictToolLimits,
 	isStrictToolLimitErrorMessage,
@@ -1237,7 +1242,7 @@ export const streamSimple: StreamFunction<"anthropic-messages", SimpleStreamOpti
 	// For models with adaptive thinking: use an effort level.
 	// For older models: use budget-based thinking.
 	if (model.compat?.forceAdaptiveThinking === true) {
-		const effort = mapThinkingLevelToEffort(model, options.reasoning);
+		const effort = mapThinkingLevelToEffort(model, clampReasoning(options.reasoning));
 		return stream(model, context, {
 			...base,
 			thinkingEnabled: true,

@@ -12,6 +12,7 @@ import type {
 	SimpleStreamOptions,
 	StreamFunction,
 	StreamOptions,
+	ThinkingLevel,
 	TranscriptContext,
 	Usage,
 } from "../types.ts";
@@ -30,7 +31,9 @@ import {
 	convertResponsesMessages,
 	convertResponsesTools,
 	getResponsesToolSupport,
+	mapResponsesEffort,
 	processResponsesStream,
+	resolvePersistentOptions,
 } from "./openai-responses-shared.ts";
 import { buildBaseOptions, resolveSamplingParams } from "./simple-options.ts";
 
@@ -122,12 +125,14 @@ function getConfigurationUpdateEffort(
 	if (
 		!compat.supportsMidConvoEffort ||
 		!options?.reasoningEffort ||
+		// ClawRouter identifies persistent turns from the request-level effort.
+		options.reasoningEffort === "persistent" ||
 		// Sign in with ChatGPT rejects configuration_update items.
 		isChatGPTSignIn(model, options.apiKey)
 	) {
 		return undefined;
 	}
-	return model.thinkingLevelMap?.[options.reasoningEffort] ?? options.reasoningEffort;
+	return mapResponsesEffort(model, options.reasoningEffort);
 }
 
 function getPromptCacheRetention(
@@ -151,7 +156,7 @@ function getPromptCacheOptions(
 
 // OpenAI Responses-specific options
 export interface OpenAIResponsesOptions extends StreamOptions {
-	reasoningEffort?: "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+	reasoningEffort?: ThinkingLevel;
 	reasoningSummary?: "auto" | "detailed" | "concise" | null;
 	serviceTier?: ResponseCreateParamsStreaming["service_tier"];
 	toolChoice?: ResponseCreateParamsStreaming["tool_choice"];
@@ -163,8 +168,9 @@ export interface OpenAIResponsesOptions extends StreamOptions {
 export const stream: StreamFunction<"openai-responses", OpenAIResponsesOptions> = (
 	model: Model<"openai-responses">,
 	context: TranscriptContext,
-	options?: OpenAIResponsesOptions,
+	rawOptions?: OpenAIResponsesOptions,
 ): AssistantMessageEventStream => {
+	const options = resolvePersistentOptions(model, rawOptions);
 	const stream = new AssistantMessageEventStream();
 	const normalizedContext = resolveTranscript(context, getCompat(model).supportsMidConvoSystemMessages);
 
@@ -412,7 +418,7 @@ function buildParams(
 	if (model.reasoning) {
 		if (reasoningEffort) {
 			const requestedEffort = options?.reasoningEffort
-				? (model.thinkingLevelMap?.[options.reasoningEffort] ?? options.reasoningEffort)
+				? mapResponsesEffort(model, options.reasoningEffort)
 				: reasoningEffort;
 			const effort = configurationUpdateEffort === undefined ? requestedEffort : CONFIGURATION_UPDATE_REQUEST_EFFORT;
 			params.reasoning = {
@@ -422,7 +428,7 @@ function buildParams(
 			params.include = ["reasoning.encrypted_content"];
 		} else if (model.provider !== "github-copilot" && model.thinkingLevelMap?.off !== null) {
 			params.reasoning = {
-				effort: (model.thinkingLevelMap?.off ?? "none") as NonNullable<typeof params.reasoning>["effort"],
+				effort: mapResponsesEffort(model, "none") as NonNullable<typeof params.reasoning>["effort"],
 			};
 		}
 		if (model.provider === "xai") params.include = ["reasoning.encrypted_content"];

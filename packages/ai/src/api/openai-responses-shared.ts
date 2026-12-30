@@ -14,7 +14,7 @@ import type {
 	ResponseStreamEvent,
 	ResponseToolSearchOutputItemParam,
 } from "openai/resources/responses/responses.js";
-import { calculateCost } from "../models.ts";
+import { calculateCost, clampThinkingLevel, DEFAULT_PERSISTENT_TIMEOUT_MS } from "../models.ts";
 import type {
 	Api,
 	AssistantMessage,
@@ -26,6 +26,7 @@ import type {
 	TextContent,
 	TextSignatureV1,
 	ThinkingContent,
+	ThinkingLevel,
 	Tool,
 	ToolCall,
 	TranscriptContext,
@@ -50,6 +51,23 @@ import { transformMessages } from "./transform-messages.ts";
 
 /** Fixed `reasoning.effort` while `configuration_update` items carry the thinking level, so a level change keeps the cached prefix. */
 export const CONFIGURATION_UPDATE_REQUEST_EFFORT = "medium";
+
+/** A provider alias must never turn an ordinary selection (including off) into a persistent request. */
+export function mapResponsesEffort(model: Model<Api>, level: ThinkingLevel | "none"): string {
+	const mapped = model.thinkingLevelMap?.[level === "none" ? "off" : level];
+	return mapped === "persistent" ? level : (mapped ?? level);
+}
+
+/** Direct API callers can bypass streamSimple's clamp. A persistent turn must never be retried implicitly. */
+export function resolvePersistentOptions<T extends StreamOptions & { reasoningEffort?: ThinkingLevel | "none" }>(
+	model: Model<Api>,
+	options: T | undefined,
+): T | undefined {
+	if (options?.reasoningEffort !== "persistent") return options;
+	const level = clampThinkingLevel(model, "persistent");
+	if (level !== "persistent") return { ...options, reasoningEffort: level === "off" ? undefined : level };
+	return { ...options, timeoutMs: options.timeoutMs ?? DEFAULT_PERSISTENT_TIMEOUT_MS, maxRetries: 0 };
+}
 
 // =============================================================================
 // Utilities

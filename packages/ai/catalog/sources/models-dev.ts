@@ -1,4 +1,4 @@
-import type { ModelCost } from "../../src/types.ts";
+import type { ModelCost, ThinkingLevel } from "../../src/types.ts";
 
 // models.dev v2 catalog. The schema is published as experimental, so everything
 // the catalog reads goes through `normalizeModelsDevModel()` below.
@@ -11,7 +11,7 @@ export type ModelsDevReasoningOption =
 	| { type: "toggle" }
 	| {
 			type: "effort";
-			values: Array<"none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "default" | null>;
+			values: Array<"none" | ThinkingLevel | "default" | null>;
 	  }
 	| { type: "budget_tokens"; min?: number; max?: number };
 

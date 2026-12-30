@@ -8,6 +8,7 @@ import type {
 	JsonValue,
 	Message,
 	Model,
+	ModelThinkingLevel,
 	SimpleStreamOptions,
 	TextContent,
 	Tool,
@@ -343,10 +344,10 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 
 /**
  * Thinking/reasoning level for models that support it.
- * Note: "xhigh" and "max" are only supported by selected model families. Use model
+ * Note: "xhigh", "max" and opt-in "persistent" are supported only by selected models. Use model
  * thinking-level metadata from @leo-labs-ai/pi-ai to detect support for a concrete model.
  */
-export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export type ThinkingLevel = ModelThinkingLevel;
 
 /**
  * Extensible interface for custom app messages.
