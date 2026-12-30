@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import type { Component } from "../src/tui.ts";
 import { TuiMainScreen } from "../src/tui-main-screen.ts";
-import { VirtualTerminal } from "./virtual-terminal.ts";
+import { LoggingVirtualTerminal } from "./virtual-terminal.ts";
 
 class Lines implements Component {
 	lines: string[] = [];
@@ -19,23 +19,6 @@ class Lines implements Component {
 	}
 
 	invalidate(): void {}
-}
-
-class LoggingVirtualTerminal extends VirtualTerminal {
-	private writes: string[] = [];
-
-	override write(data: string): void {
-		this.writes.push(data);
-		super.write(data);
-	}
-
-	getWrites(): string {
-		return this.writes.join("");
-	}
-
-	clearWrites(): void {
-		this.writes = [];
-	}
 }
 
 function numberedRows(count: number): string[] {

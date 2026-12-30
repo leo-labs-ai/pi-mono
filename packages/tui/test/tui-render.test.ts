@@ -17,7 +17,7 @@ import {
 import { type Component, CURSOR_MARKER, renderFakeCursor, type TUI } from "../src/tui.ts";
 import { TuiMainScreen } from "../src/tui-main-screen.ts";
 import { sliceByColumn } from "../src/utils.ts";
-import { VirtualTerminal } from "./virtual-terminal.ts";
+import { LoggingVirtualTerminal, VirtualTerminal } from "./virtual-terminal.ts";
 
 class TestComponent implements Component {
 	lines: string[] = [];
@@ -63,23 +63,6 @@ class BoundedWriteTerminal implements Terminal {
 	setTitle(_title: string): void {}
 	setProgress(_active: boolean): void {}
 	setProgramStatus(): void {}
-}
-
-class LoggingVirtualTerminal extends VirtualTerminal {
-	private writes: string[] = [];
-
-	override write(data: string): void {
-		this.writes.push(data);
-		super.write(data);
-	}
-
-	getWrites(): string {
-		return this.writes.join("");
-	}
-
-	clearWrites(): void {
-		this.writes = [];
-	}
 }
 
 async function withEnv<T>(updates: Record<string, string | undefined>, run: () => Promise<T>): Promise<T> {
