@@ -9,13 +9,20 @@ import {
 	Text,
 	type TUI,
 	type TuiMouseEvent,
+	visibleWidth,
 } from "@leo-labs-ai/pi-tui";
 import type { ToolDefinition, ToolRenderContext, ToolRenderers } from "../../../core/extensions/types.ts";
 
 /** What this component needs from a tool: how to draw it, without executing it. */
 export type { ToolRenderers };
 
-import { formatToolCallWithArgs, getTextOutput as getRenderedTextOutput } from "../../../core/tools/render-utils.ts";
+import {
+	formatToolCallWithArgs,
+	formatToolDuration,
+	getTextOutput as getRenderedTextOutput,
+} from "../../../core/tools/render-utils.ts";
+import { ShellResult } from "../../../core/tools/renderers/bash.ts";
+import { stripAnsi } from "../../../utils/ansi.ts";
 import { ensurePngTranscoder } from "../../../utils/image-convert.ts";
 import { theme } from "../theme/theme.ts";
 import { keyHint, keyText } from "./keybinding-hints.ts";
@@ -64,6 +71,7 @@ export class ToolExecutionComponent extends Container {
 		durationMs?: number;
 	};
 	private hideComponent = false;
+	private compactRow?: { width: number; row?: Container };
 
 	constructor(
 		toolName: string,
@@ -324,10 +332,59 @@ export class ToolExecutionComponent extends Container {
 			return lines;
 		}
 
-		return super.render(width);
+		// Cache both fits and misses until the next display update or resize.
+		if (this.compactRow?.width !== width) {
+			this.compactRow = { width, row: this.createCompactRow(width) };
+		}
+		return this.compactRow.row?.render(width) ?? super.render(width);
+	}
+
+	private createCompactRow(width: number): Container | undefined {
+		if (this.expanded || this.result?.isError || this.result?.content.some((block) => block.type === "image")) return;
+		// Only flatten plain text. Interactive components own their layout and mouse coordinates.
+		const call = this.callRendererComponent;
+		const result = this.resultRendererComponent;
+		if (call && (call.handleMouse || call.constructor !== Text)) return;
+		const shell = result instanceof ShellResult;
+		if (shell && !result.canInline()) return;
+		if (result && !shell && (result.handleMouse || result.constructor !== Text)) return;
+
+		const innerWidth = width - 2 * this.outputPad;
+		if (innerWidth < 1) return;
+		const [callRegion, resultRegion] = this.contentBox.children;
+		// Without a definition, the normal view shows the full JSON. Measure all arguments before compacting.
+		const header = callRegion?.render(innerWidth) ?? [
+			formatToolCallWithArgs(this.toolName, this.args, theme, false, Infinity),
+		];
+		if (header.length !== 1) return;
+		let title = header[0].trimEnd();
+		if ((this.toolName === "bash" || this.toolName === "powershell") && /^(\$|PS>) /.test(stripAnsi(title))) {
+			title = `${theme.fg("toolTitle", theme.bold(this.toolName))} ${title}`;
+		}
+
+		const parts = [title];
+		const lines = this.hasRendererDefinition()
+			? (resultRegion?.render(innerWidth) ?? [])
+			: this.getTextOutput().split("\n");
+		for (const line of lines) {
+			if (!stripAnsi(line).trim()) continue;
+			if (!shell && (this.isPartial || parts.length > 1)) return;
+			parts.push(line.trimEnd());
+		}
+		if (!shell && !this.isPartial && this.result?.durationMs !== undefined) {
+			parts.push(theme.fg("muted", formatToolDuration(this.result.durationMs)));
+		}
+		const mark = this.isPartial ? theme.fg("warning", "•") : theme.fg("success", "✓");
+		const text = `${mark} ${parts.join(theme.fg("dim", " · "))}`.replace(/\t/g, "   ");
+		if (text.includes("\n") || visibleWidth(text) > innerWidth) return;
+		const row = new Container();
+		const background = this.isPartial ? "toolPendingBg" : "toolSuccessBg";
+		row.addChild(this.createResultRegion(new Text(text, this.outputPad, 0, (line) => theme.bg(background, line))));
+		return row;
 	}
 
 	override handleMouse(event: TuiMouseEvent): ReturnType<Container["handleMouse"]> {
+		if (this.compactRow?.row) return this.compactRow.row.handleMouse(event);
 		if (!this.hasRendererDefinition() || this.getRenderShell() !== "self") return super.handleMouse(event);
 		if (event.y <= 0 || event.y > this.selfRenderHeight) return undefined;
 		return this.selfRenderContainer.handleMouse({
@@ -338,6 +395,7 @@ export class ToolExecutionComponent extends Container {
 	}
 
 	private updateDisplay(): void {
+		this.compactRow = undefined;
 		this.argsPending = false;
 		const bgFn = this.isPartial
 			? (text: string) => theme.bg("toolPendingBg", text)

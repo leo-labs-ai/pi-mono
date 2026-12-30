@@ -83,6 +83,8 @@ export function maxCodemodeWorkers(): number {
  * held by a script that waits on another script, for example an in-process subagent that uses codemode.
  */
 const CODEMODE_WORKER_WAIT_MS = 60_000;
+// Leave room for multi-minute image generation. Longer scripts can set timeout_ms explicitly.
+const DEFAULT_FOREGROUND_TIMEOUT_MS = 10 * 60_000;
 let activeCodemodeWorkers = 0;
 /** Scripts waiting for a worker, in arrival order. */
 const codemodeWorkerWaiters: (() => void)[] = [];
@@ -589,8 +591,8 @@ async function runCodemodeInSandbox(options: {
 		},
 	}));
 
-	// The wait for a worker counts toward the script's deadline.
-	const deadline = sourceOptions.timeoutMs ?? Number.POSITIVE_INFINITY;
+	// The worker wait counts toward the deadline. Async scripts already have a timeout from parseCodemodeAsyncOptions.
+	const deadline = sourceOptions.timeoutMs ?? DEFAULT_FOREGROUND_TIMEOUT_MS;
 	const waitStartedAt = performance.now();
 	const admission = await reserveCodemodeWorker(signal, Math.min(deadline, CODEMODE_WORKER_WAIT_MS));
 	const waitedMs = performance.now() - waitStartedAt;
@@ -666,7 +668,13 @@ async function runCodemodeInSandbox(options: {
 		if (result.value !== undefined) scriptOutput.push({ type: "text", text: valueText(result.value) });
 	}
 	const items = formatOutput(scriptOutput);
-	if (!result.ok) items.push({ type: "text", text: `Script error:\n${formatError(result, calls)}` });
+	if (!result.ok) {
+		const hint =
+			result.error.kind === "timeout" && sourceOptions.timeoutMs === undefined
+				? '\nFor longer scripts, set a larger timeout_ms on the first line, e.g. // @options: {"timeout_ms": 1200000}'
+				: "";
+		items.push({ type: "text", text: `Script error:\n${formatError(result, calls)}${hint}` });
+	}
 	if (generatedImages > 0 && !items.some((item) => item.type === "image")) {
 		items.push({
 			type: "text",

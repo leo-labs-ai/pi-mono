@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import type * as OsModule from "node:os";
 import type { NativeClipboard } from "@leo-labs-ai/pi-tui";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { restoreStdout, takeOverStdout } from "../src/core/output-guard.ts";
 import { copyToClipboard, readClipboardText } from "../src/utils/clipboard.ts";
 
 const mocks = vi.hoisted(() => ({
@@ -28,6 +29,7 @@ vi.mock("node:os", async () => ({
 	platform: mocks.platform,
 }));
 
+const originalIsTTY = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
 let originalWrite: typeof process.stdout.write;
 let osc52Writes: string[];
 beforeEach(() => {
@@ -43,8 +45,10 @@ beforeEach(() => {
 		"WSL_DISTRO_NAME",
 		"WSLENV",
 		"PI_CLIPBOARD_OSC52",
+		"TERM_PROGRAM",
 	])
 		vi.stubEnv(name, "");
+	Object.defineProperty(process.stdout, "isTTY", { configurable: true, value: true });
 	mocks.platform.mockReturnValue("darwin");
 	mocks.getNativeClipboard.mockReturnValue(mocks.clipboard);
 	mocks.clipboard.getText.mockResolvedValue(null);
@@ -63,6 +67,8 @@ beforeEach(() => {
 });
 afterEach(() => {
 	process.stdout.write = originalWrite;
+	if (originalIsTTY) Object.defineProperty(process.stdout, "isTTY", originalIsTTY);
+	else Reflect.deleteProperty(process.stdout, "isTTY");
 	vi.unstubAllEnvs();
 });
 
@@ -120,7 +126,8 @@ describe("readClipboardText", () => {
 });
 
 describe("copyToClipboard", () => {
-	test("local native success skips OSC 52 and commands", async () => {
+	test.each([undefined, "Rex"])("local native success skips OSC 52 and commands (%s)", async (terminal) => {
+		vi.stubEnv("TERM_PROGRAM", terminal);
 		await copyToClipboard("hello");
 		expect(mocks.clipboard.setText).toHaveBeenCalledWith("hello");
 		expect(osc52Writes).toHaveLength(0);
@@ -171,10 +178,59 @@ describe("copyToClipboard", () => {
 		}
 		expect(osc52Writes).toEqual([`\x1b]52;c;${Buffer.from("hello").toString("base64")}\x07`]);
 	});
-	test("a rejected native write falls back to pbcopy", async () => {
+	test.each([undefined, "rex"])("a rejected native write falls back to pbcopy (%s)", async (terminal) => {
+		vi.stubEnv("TERM_PROGRAM", terminal);
 		mocks.clipboard.setText.mockRejectedValue(new Error("native failed"));
 		await copyToClipboard("hello");
 		expect(mocks.command).toHaveBeenCalledWith("pbcopy", [], { input: "hello", timeoutMs: 5000 });
+		expect(osc52Writes).toHaveLength(0);
+	});
+	// #656: fullscreen selection reached Pi, but local Rex showed "Clipboard unavailable".
+	test("local Rex on macOS falls back to OSC 52 when native and pbcopy writes fail", async () => {
+		vi.stubEnv("TERM_PROGRAM", "rex");
+		mocks.clipboard.setText.mockRejectedValue(new Error("native failed"));
+		mocks.command.mockResolvedValue(undefined);
+		const text = "café 日本語\n";
+		await copyToClipboard(text);
+		expect(mocks.clipboard.setText).toHaveBeenCalledExactlyOnceWith(text);
+		expect(mocks.command).toHaveBeenCalledExactlyOnceWith("pbcopy", [], { input: text, timeoutMs: 5000 });
+		expect(osc52Writes).toEqual([`\x1b]52;c;${Buffer.from(text).toString("base64")}\x07`]);
+	});
+	// #656: print mode redirects writes to stderr even when stdout is a TTY.
+	test("local Rex in print mode rejects the copy without writing to stderr", async () => {
+		vi.stubEnv("TERM_PROGRAM", "rex");
+		mocks.clipboard.setText.mockRejectedValue(new Error("native failed"));
+		mocks.command.mockResolvedValue(undefined);
+		const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+		try {
+			takeOverStdout();
+			await expect.soft(copyToClipboard("hello")).rejects.toThrow("Clipboard unavailable");
+			expect(stderr.mock.calls.length).toBe(0);
+			expect(osc52Writes).toHaveLength(0);
+		} finally {
+			restoreStdout();
+			stderr.mockRestore();
+		}
+	});
+	test.each([
+		["darwin", undefined, true],
+		["darwin", "Apple_Terminal", true],
+		["darwin", "rex", false],
+		["win32", "rex", true],
+	] as const)("does not assume OSC 52 support on %s with TERM_PROGRAM=%s, tty=%s", async (platform, terminal, tty) => {
+		mocks.platform.mockReturnValue(platform);
+		vi.stubEnv("TERM_PROGRAM", terminal);
+		Object.defineProperty(process.stdout, "isTTY", { configurable: true, value: tty });
+		mocks.getNativeClipboard.mockReturnValue(undefined);
+		mocks.command.mockResolvedValue(undefined);
+		await expect(copyToClipboard("hello")).rejects.toThrow("Clipboard unavailable");
+		expect(osc52Writes).toHaveLength(0);
+	});
+	test("local Rex reports oversized UTF-8 copies when neither direct writer works", async () => {
+		vi.stubEnv("TERM_PROGRAM", "Rex");
+		mocks.getNativeClipboard.mockReturnValue(undefined);
+		mocks.command.mockResolvedValue(undefined);
+		await expect(copyToClipboard("é".repeat(37_501))).rejects.toThrow("text exceeds the OSC 52 size limit");
 		expect(osc52Writes).toHaveLength(0);
 	});
 	test("a read-only native clipboard uses the command writer", async () => {

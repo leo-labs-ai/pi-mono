@@ -1,10 +1,12 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@leo-labs-ai/pi-ai";
+import { getModel } from "@leo-labs-ai/pi-ai/compat";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ExtensionToolContext } from "../src/core/extensions/types.ts";
 import { SettingsManager } from "../src/core/settings-manager.ts";
-import { createBashTool, createLocalBashOperations } from "../src/core/tools/bash.ts";
+import { createBashTool, createBashToolDefinition, createLocalBashOperations } from "../src/core/tools/bash.ts";
 import { filterShellEnv, type ShellEnvironmentPolicy } from "../src/utils/shell.ts";
 import { createHarness, getToolResult, type Harness } from "./suite/harness.ts";
 
@@ -200,6 +202,34 @@ describe.skipIf(process.platform === "win32")("local bash execution with shellEn
 
 	const probeCommand =
 		'printf "KEY=%s|SECRET=%s|TOKEN=%s|SAFE=%s|SET=%s" "$TEST_API_KEY" "$TEST_APP_SECRET" "$TEST_AUTH_TOKEN" "$TEST_SAFE_VAR" "$TEST_INJECTED"';
+
+	// #344: direct callers can supply a working directory without a session manager.
+	it("runs in the supplied cwd without inheriting a parent session", async () => {
+		vi.stubEnv("PI_SESSION_ID", "parent");
+		vi.stubEnv("PI_SESSION_FILE", "/parent.jsonl");
+		const bash = createBashToolDefinition(createTempDir());
+		const cwd = realpathSync(createTempDir());
+		const command = `pwd -P; printf "%s%s" "\${PI_SESSION_ID+set}" "\${PI_SESSION_FILE+set}"`;
+		const result = await bash.execute("tc-cwd", { command }, undefined, undefined, { cwd } as ExtensionToolContext);
+		expect(result.structuredContent).toMatchObject({ output: `${cwd}\n`, exit_code: 0 });
+	});
+
+	it("exposes model and reasoning metadata even without a session manager", async () => {
+		const bash = createBashToolDefinition(createTempDir());
+		const model = getModel("anthropic", "claude-sonnet-4-5")!;
+		const ctx = { model, thinkingLevel: "high" } as ExtensionToolContext;
+		const command = 'printf "%s/%s:%s" "$PI_PROVIDER" "$PI_MODEL" "$PI_REASONING_LEVEL"';
+		const result = await bash.execute("tc-model", { command }, undefined, undefined, ctx);
+		expect(result.structuredContent).toMatchObject({ output: `${model.provider}/${model.id}:high` });
+	});
+
+	it("reports the command exit code with an empty context", async () => {
+		const bash = createBashToolDefinition(createTempDir());
+		const ctx = {} as ExtensionToolContext;
+		const result = await bash.execute("tc-error", { command: "exit 7" }, undefined, undefined, ctx);
+		expect(result.isError).toBe(true);
+		expect(result.structuredContent).toMatchObject({ exit_code: 7 });
+	});
 
 	it("preserves environment variables when shellEnvironmentPolicy is unset", async () => {
 		vi.stubEnv("TEST_API_KEY", "k1");

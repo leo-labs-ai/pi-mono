@@ -10,8 +10,19 @@ This package's release notes are split:
 ## Unreleased
 
 - Fix: compaction replays the current window with the reasoning effort of the model's latest reply, not a `/thinking` change that no reply has used yet. Failed or cancelled attempts keep that effort for retries. A saved checkpoint starts a new window ([#610](https://github.com/leo-labs-ai/pi-mono/issues/610)).
+- Fix: foreground `codemode` scripts now time out after 10 minutes by default so a stuck tool cannot block the turn indefinitely. Set `timeout_ms` for longer scripts. Async timeouts are unchanged ([#734](https://github.com/leo-labs-ai/pi-mono/issues/734)).
+
+- Session-backed runs reuse logged messages until a hook or the final event needs the full run list, instead of building a second list throughout long headless runs ([#332](https://github.com/leo-labs-ai/pi-mono/issues/332)).
+
+- TUI: compact tool calls now show the argument, status, and short result on one line when they fit. Errors and streamed output keep their own lines. Expanded views and shortcuts are unchanged ([#436](https://github.com/leo-labs-ai/pi-mono/issues/436)).
+
+- Fix: the Bash tool now runs commands when callers provide only a working directory. It leaves the session ID and file unset when no session manager is available ([#344](https://github.com/leo-labs-ai/pi-mono/issues/344)).
+
+- Fix: in a local Rex terminal on macOS, Pi now asks Rex to copy the text via OSC 52 if both the native clipboard and `pbcopy` fail. If a writer reports success but the clipboard stays unchanged, set `PI_CLIPBOARD_OSC52=1` to send the text to the terminal on every copy ([#656](https://github.com/leo-labs-ai/pi-mono/issues/656)).
 
 - Fix: `/mcp` now shows a recognized network code or transport reason in the server list and details when a connection fails ([#729](https://github.com/leo-labs-ai/pi-mono/issues/729)).
+
+- Cache miss notices use the model's declared cache lifetime, show elapsed time separately when the lifetime is unknown, and label extra cost as an estimate ([#735](https://github.com/leo-labs-ai/pi-mono/issues/735)).
 
 - Default models: `anthropic` defaults to `claude-opus-5-6` and `amazon-bedrock` to `us.anthropic.claude-opus-5-6` (was Claude Opus 5.5). Claude Opus 5.5 stays in the catalog.
 
