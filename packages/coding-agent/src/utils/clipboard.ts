@@ -3,6 +3,7 @@ import { unlinkSync, writeFileSync } from "node:fs";
 import { platform, tmpdir } from "node:os";
 import { join } from "node:path";
 import { getNativeClipboard } from "@leo-labs-ai/pi-tui";
+import { isStdoutTakenOver } from "../core/output-guard.ts";
 import { runClipboardCommand } from "./clipboard-command.ts";
 import { isWSL } from "./wsl.ts";
 
@@ -17,13 +18,13 @@ function isRemoteSession(env: NodeJS.ProcessEnv): boolean {
 	return Boolean(env.SSH_CONNECTION || env.SSH_CLIENT || env.MOSH_CONNECTION || env.PI_CLIPBOARD_OSC52 === "1");
 }
 
-function emitOsc52(text: string): boolean {
+function emitOsc52(text: string): "emitted" | "redirected" | "oversized" {
+	// Print mode redirects stdout writes to stderr without changing isTTY.
+	if (isStdoutTakenOver()) return "redirected";
 	const encoded = Buffer.from(text).toString("base64");
-	if (encoded.length > MAX_OSC52_ENCODED_LENGTH) {
-		return false;
-	}
+	if (encoded.length > MAX_OSC52_ENCODED_LENGTH) return "oversized";
 	process.stdout.write(`\x1b]52;c;${encoded}\x07`);
-	return true;
+	return "emitted";
 }
 
 /**
@@ -118,23 +119,23 @@ export async function copyToClipboard(text: string): Promise<void> {
 			}
 		}
 	}
-	let osc52Emitted = false;
 	if (!copied && p === "linux" && isWSL(env)) {
 		// Windows Terminal supports OSC 52; prefer it over the slower PowerShell round trip.
-		if (env.WT_SESSION) osc52Emitted = emitOsc52(text);
-		copied = osc52Emitted || (await copyViaWindowsClipboard(text));
+		if (env.WT_SESSION && emitOsc52(text) === "emitted") return;
+		copied = await copyViaWindowsClipboard(text);
 	}
-	// OSC 52 cannot be verified, so a desktop session with a display reports the failure
-	// instead (#9618). Without a display the terminal is the only clipboard route (containers,
-	// WSL without WSLg), and remote sessions always emit it to reach the client clipboard.
+	// OSC 52 has no acknowledgement (#9618). Only fall back locally without a display
+	// or in Rex, which accepts clipboard writes even when Pi cannot access the Mac pasteboard.
 	const headless = p === "linux" && !env.DISPLAY && !env.WAYLAND_DISPLAY && !env.TERMUX_VERSION;
-	let oversized = false;
-	if (!osc52Emitted && (isRemoteSession(env) || (!copied && headless))) {
-		if (emitOsc52(text)) copied = true;
-		else oversized = true;
+	const rex = p === "darwin" && env.TERM_PROGRAM?.toLowerCase() === "rex" && process.stdout.isTTY;
+	if (isRemoteSession(env) || (!copied && (headless || rex))) {
+		const result = emitOsc52(text);
+		if (result === "emitted") return;
+		if (!copied && result === "oversized") {
+			throw new Error("Clipboard unavailable: text exceeds the OSC 52 size limit");
+		}
 	}
 	if (copied) return;
-	if (oversized) throw new Error("Clipboard unavailable: text exceeds the OSC 52 size limit");
 	if (env.TERMUX_VERSION) {
 		throw new Error("Clipboard unavailable: install the Termux:API app and `termux-api` package");
 	}

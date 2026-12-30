@@ -17,6 +17,8 @@ This package's release notes are split:
 
 - Fix: the Bash tool now runs commands when callers provide only a working directory. It leaves the session ID and file unset when no session manager is available ([#344](https://github.com/leo-labs-ai/pi-mono/issues/344)).
 
+- Fix: in a local Rex terminal on macOS, Pi now asks Rex to copy the text via OSC 52 if both the native clipboard and `pbcopy` fail. If a writer reports success but the clipboard stays unchanged, set `PI_CLIPBOARD_OSC52=1` to send the text to the terminal on every copy ([#656](https://github.com/leo-labs-ai/pi-mono/issues/656)).
+
 - Fix: `/mcp` now shows a recognized network code or transport reason in the server list and details when a connection fails ([#729](https://github.com/leo-labs-ai/pi-mono/issues/729)).
 
 - Cache miss notices use the model's declared cache lifetime, show elapsed time separately when the lifetime is unknown, and label extra cost as an estimate ([#735](https://github.com/leo-labs-ai/pi-mono/issues/735)).
