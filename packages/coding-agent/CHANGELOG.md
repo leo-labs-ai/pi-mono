@@ -9,6 +9,8 @@ This package's release notes are split:
 
 ## Unreleased
 
+- Fix: foreground `codemode` scripts now time out after 10 minutes by default so a stuck tool cannot block the turn indefinitely. Set `timeout_ms` for longer scripts. Async timeouts are unchanged ([#734](https://github.com/leo-labs-ai/pi-mono/issues/734)).
+
 - Fix: `/mcp` now shows a recognized network code or transport reason in the server list and details when a connection fails ([#729](https://github.com/leo-labs-ai/pi-mono/issues/729)).
 
 - Cache miss notices use the model's declared cache lifetime, show elapsed time separately when the lifetime is unknown, and label extra cost as an estimate ([#735](https://github.com/leo-labs-ai/pi-mono/issues/735)).
