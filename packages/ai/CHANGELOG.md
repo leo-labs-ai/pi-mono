@@ -9,6 +9,8 @@ This package's release notes are split:
 
 ## Unreleased
 
+- Fix: Codex SSE header timeouts now report the per-attempt deadline and missing HTTP status without guessing at the cause. The error names the request option `timeoutMs` and Pi's `retry.provider.timeoutMs`, which defaults to `httpIdleTimeoutMs`. Timeout and retry defaults are unchanged ([#476](https://github.com/leo-labs-ai/pi-mono/issues/476)).
+
 - Add `claude-opus-5-6` and `claude-sonnet-5-6` to the Anthropic model catalog with 1M context, 128K max output, adaptive thinking, and mid-conversation effort/system-message support.
 
 - Add the Claude Opus 5.6 and Sonnet 5.6 rows (Anthropic, Amazon Bedrock, Cloudflare AI Gateway, GitHub Copilot, OpenCode, OpenRouter, Radius and Vercel AI Gateway) to `model-catalog.snapshot.json`, patched from the generated catalog. GitHub Copilot `claude-opus-5.6` gets the same thinking levels as `claude-opus-5.5`. The 5.5 rows stay in the catalog.
