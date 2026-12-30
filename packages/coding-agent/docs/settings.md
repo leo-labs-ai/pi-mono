@@ -22,6 +22,8 @@ Add `"$schema": "https://pi.dev/schemas/settings.schema.json"` to `settings.json
 
 Cache warming runs only when the model declares a cache lifetime and Pi estimates at least $0.05 in avoided cache-miss cost. Refresh usage counts toward session totals but does not enter model context. `/session` shows the next decision; extensions can override it with `cache_warming_decision`. See [Prompt Cache Lifetimes](models.md#prompt-cache-lifetimes).
 
+Cache miss notices use the model's declared lifetime for the previous request's retention tier, even if the next request uses a different tier. Pi keeps that lifetime in memory only. When the lifetime is unknown, including after a cache refresh or when loading messages from disk, Pi shows elapsed time only as context. A gap alone cannot establish why a miss occurred. Pi uses reported token usage and pricing to estimate the extra cost compared with a cache hit. Only the provider can confirm the charge.
+
 See [Choose a Model](models.md) for model selection and thinking controls.
 
 ## Interaction
