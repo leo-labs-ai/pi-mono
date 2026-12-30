@@ -333,10 +333,8 @@ describe("AgentSession compaction characterization", () => {
 		expect(harness.faux.state.callCount).toBe(1);
 	});
 
-	it("runs compaction summaries without thinking, with no reserve-based output cap", async () => {
-		// Thinking counts inside max_tokens. At xhigh it exhausted the summary's output cap and
-		// compaction failed with a length stop, so summaries never enable thinking, whatever the
-		// session level. pi-ai applies the model limit, clamped to the context window.
+	it("omits thinking and the reserve-based output cap when no effort was recorded", async () => {
+		// #610: the seeded reply has no thinking level. A later UI selection is not a pin.
 		const harness = await createHarness({
 			models: [{ id: "faux-reasoning", reasoning: true }],
 			settings: { compaction: { keepRecentTokens: 1 } },

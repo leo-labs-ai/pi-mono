@@ -712,11 +712,22 @@ export function getSummarizationFailure(response: AssistantMessage, label: strin
  */
 export class SummarizationLengthError extends Error {}
 
-function throwSummarizationFailure(response: AssistantMessage, label: string): void {
+function readCompactionSummary(response: AssistantMessage, label: string): { text: string; usage: Usage } {
+	// A provider can abort without signalling the session's controller. Never checkpoint partial text.
+	if (response.stopReason === "aborted") throw new Error("Compaction cancelled");
 	const failure = getSummarizationFailure(response, label);
-	if (!failure) return;
-	if (response.stopReason === "length") throw new SummarizationLengthError(failure);
-	throw new Error(failure);
+	if (failure) {
+		if (response.stopReason === "length") throw new SummarizationLengthError(failure);
+		throw new Error(failure);
+	}
+	if (response.content.some((block) => block.type === "toolCall")) {
+		throw new Error(`${label} attempted to call a tool`);
+	}
+
+	// Check each response before a split-turn heading or the other half can hide missing text.
+	const text = contentText(response.content);
+	if (!text.trim()) throw new Error(`${label} failed: provider returned no summary text`);
+	return { text, usage: response.usage };
 }
 
 /**
@@ -764,11 +775,9 @@ function cacheSafeSummaryHasRoom(
  *   no prefix with any live session, so there is nothing to hit and caching would only pay
  *   for a write that is never read. `"none"` is correct there, and stays the default.
  *
- * Summary requests set no output cap of their own and never enable thinking. Like a normal turn,
- * pi-ai sends the model's output limit, clamped to the room left in the context window.
- * Providers count thinking inside max_tokens, so session thinking (for example xhigh) could
- * exhaust the cap and fail compaction with a length stop. The summary prompt, not
- * max_tokens, governs summary length.
+ * Only a replay needs the latest reply's thinking level. Standalone summaries, including
+ * the fallback after a length stop, leave all available output room for summary text.
+ * Neither path sets an output cap of its own.
  */
 function createSummarizationOptions(
 	apiKey: string | undefined,
@@ -777,9 +786,10 @@ function createSummarizationOptions(
 	signal: AbortSignal | undefined,
 	sessionId: string | undefined,
 	cacheSafe: boolean,
+	replayThinkingLevel: ThinkingLevel | undefined,
 ): SimpleStreamOptions {
 	const liveRetention = getProviderEnvValue("PI_CACHE_RETENTION", env) === "long" ? "long" : "short";
-	return {
+	const options: SimpleStreamOptions = {
 		signal,
 		apiKey,
 		headers,
@@ -787,6 +797,10 @@ function createSummarizationOptions(
 		cacheRetention: cacheSafe ? liveRetention : "none",
 		sessionId,
 	};
+	if (cacheSafe && replayThinkingLevel && replayThinkingLevel !== "off") {
+		options.reasoning = replayThinkingLevel;
+	}
+	return options;
 }
 
 function createSummaryUserMessage(promptText: string): Message {
@@ -910,9 +924,8 @@ function buildSummarizationContext(promptText: string): TranscriptContext {
 /**
  * Generate or update a conversation summary and return its provider usage.
  *
- * `_reserveTokens` and `_thinkingLevel` are kept for API compatibility. Neither affects the
- * request: summaries set no output cap and run without thinking; see
- * {@link createSummarizationOptions}.
+ * `thinkingLevel` is the latest reply's level, for cache-safe replay only; standalone summaries
+ * run without thinking. See {@link createSummarizationOptions}.
  */
 export async function generateSummaryWithUsage(
 	currentMessages: AgentMessage[],
@@ -924,7 +937,7 @@ export async function generateSummaryWithUsage(
 	signal?: AbortSignal,
 	customInstructions?: string,
 	previousSummary?: string,
-	_thinkingLevel?: ThinkingLevel,
+	thinkingLevel?: ThinkingLevel,
 	streamFn?: StreamFn,
 	env?: Record<string, string>,
 	retry?: RetryPolicy,
@@ -939,6 +952,7 @@ export async function generateSummaryWithUsage(
 		signal,
 		sessionId,
 		cacheSafeContext !== undefined,
+		model.reasoning ? thinkingLevel : undefined,
 	);
 	let context: TranscriptContext;
 
@@ -971,14 +985,7 @@ export async function generateSummaryWithUsage(
 
 	const response = await completeSummarization(model, context, completionOptions, streamFn, retry, callbacks);
 
-	throwSummarizationFailure(response, "Summarization");
-	if (response.content.some((block) => block.type === "toolCall")) {
-		throw new Error("Summarization attempted to call a tool");
-	}
-
-	const textContent = contentText(response.content);
-
-	return { text: textContent, usage: response.usage };
+	return readCompactionSummary(response, "Summarization");
 }
 
 // ============================================================================
@@ -1188,6 +1195,7 @@ ${SNAPSHOT_AND_DECISION_RULES}`;
  *
  * @param preparation - Pre-calculated preparation from prepareCompaction()
  * @param customInstructions - Optional custom focus for the summary
+ * @param thinkingLevel - Effort of this model's latest reply in the window, not the current selection.
  * @param sessionId - Routing session ID. Without a cache-safe context it is forwarded without
  *   enabling prompt caching; with one it must be the live session's ID so the request lands on
  *   the node holding the cached prefix.
@@ -1361,7 +1369,7 @@ export async function generateTurnPrefixSummary(
 	headers?: Record<string, string>,
 	env?: Record<string, string>,
 	signal?: AbortSignal,
-	_thinkingLevel?: ThinkingLevel,
+	thinkingLevel?: ThinkingLevel,
 	streamFn?: StreamFn,
 	retry?: RetryPolicy,
 	callbacks?: RetryCallbacks,
@@ -1392,19 +1400,19 @@ export async function generateTurnPrefixSummary(
 	const response = await completeSummarization(
 		model,
 		context,
-		createSummarizationOptions(apiKey, headers, env, signal, sessionId, cacheSafeContext !== undefined),
+		createSummarizationOptions(
+			apiKey,
+			headers,
+			env,
+			signal,
+			sessionId,
+			cacheSafeContext !== undefined,
+			model.reasoning ? thinkingLevel : undefined,
+		),
 		streamFn,
 		retry,
 		callbacks,
 	);
 
-	throwSummarizationFailure(response, "Turn prefix summarization");
-	if (response.content.some((block) => block.type === "toolCall")) {
-		throw new Error("Turn prefix summarization attempted to call a tool");
-	}
-
-	return {
-		text: contentText(response.content),
-		usage: response.usage,
-	};
+	return readCompactionSummary(response, "Turn prefix summarization");
 }

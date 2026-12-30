@@ -9,6 +9,7 @@ This package's release notes are split:
 
 ## Unreleased
 
+- Fix: compaction replays the current window with the reasoning effort of the model's latest reply, not a `/thinking` change that no reply has used yet. Failed or cancelled attempts keep that effort for retries. A saved checkpoint starts a new window ([#610](https://github.com/leo-labs-ai/pi-mono/issues/610)).
 - Fix: foreground `codemode` scripts now time out after 10 minutes by default so a stuck tool cannot block the turn indefinitely. Set `timeout_ms` for longer scripts. Async timeouts are unchanged ([#734](https://github.com/leo-labs-ai/pi-mono/issues/734)).
 
 - Session-backed runs reuse logged messages until a hook or the final event needs the full run list, instead of building a second list throughout long headless runs ([#332](https://github.com/leo-labs-ai/pi-mono/issues/332)).

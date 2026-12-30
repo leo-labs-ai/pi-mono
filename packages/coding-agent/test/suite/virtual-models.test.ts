@@ -386,13 +386,13 @@ describe("AgentSession virtual models", () => {
 		]);
 		await harness.session.prompt("first");
 		await harness.session.prompt("second");
+		harness.session.setThinkingLevel("low");
 
 		const result = await harness.session.compact();
 
 		expect(result.summary).toContain("summary");
 		expect(reasons()).toEqual(["user", "user", "direct"]);
-		// Summaries run without thinking, whatever level the router picked. The provider layer sizes
-		// output from the routed large model.
-		expect(summaries).toEqual(["large:off", "large:off"]);
+		// #610: both replays use the physical model's pin, not the UI or direct route's low level.
+		expect(summaries).toEqual(["large:high", "large:high"]);
 	});
 });
