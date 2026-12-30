@@ -15,6 +15,8 @@ This package's release notes are split:
 
 - TUI: compact tool calls now show the argument, status, and short result on one line when they fit. Errors and streamed output keep their own lines. Expanded views and shortcuts are unchanged ([#436](https://github.com/leo-labs-ai/pi-mono/issues/436)).
 
+- Fix: the Bash tool now runs commands when callers provide only a working directory. It leaves the session ID and file unset when no session manager is available ([#344](https://github.com/leo-labs-ai/pi-mono/issues/344)).
+
 - Fix: `/mcp` now shows a recognized network code or transport reason in the server list and details when a connection fails ([#729](https://github.com/leo-labs-ai/pi-mono/issues/729)).
 
 - Cache miss notices use the model's declared cache lifetime, show elapsed time separately when the lifetime is unknown, and label extra cost as an estimate ([#735](https://github.com/leo-labs-ai/pi-mono/issues/735)).
