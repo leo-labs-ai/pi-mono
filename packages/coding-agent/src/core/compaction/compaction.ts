@@ -775,7 +775,7 @@ function cacheSafeSummaryHasRoom(
  *   no prefix with any live session, so there is nothing to hit and caching would only pay
  *   for a write that is never read. `"none"` is correct there, and stays the default.
  *
- * Only a replay needs the window's pinned thinking level. Standalone summaries, including
+ * Only a replay needs the latest reply's thinking level. Standalone summaries, including
  * the fallback after a length stop, leave all available output room for summary text.
  * Neither path sets an output cap of its own.
  */
@@ -786,7 +786,7 @@ function createSummarizationOptions(
 	signal: AbortSignal | undefined,
 	sessionId: string | undefined,
 	cacheSafe: boolean,
-	pinnedThinkingLevel: ThinkingLevel | undefined,
+	replayThinkingLevel: ThinkingLevel | undefined,
 ): SimpleStreamOptions {
 	const liveRetention = getProviderEnvValue("PI_CACHE_RETENTION", env) === "long" ? "long" : "short";
 	const options: SimpleStreamOptions = {
@@ -797,8 +797,8 @@ function createSummarizationOptions(
 		cacheRetention: cacheSafe ? liveRetention : "none",
 		sessionId,
 	};
-	if (cacheSafe && pinnedThinkingLevel && pinnedThinkingLevel !== "off") {
-		options.reasoning = pinnedThinkingLevel;
+	if (cacheSafe && replayThinkingLevel && replayThinkingLevel !== "off") {
+		options.reasoning = replayThinkingLevel;
 	}
 	return options;
 }
@@ -924,7 +924,7 @@ function buildSummarizationContext(promptText: string): TranscriptContext {
 /**
  * Generate or update a conversation summary and return its provider usage.
  *
- * `thinkingLevel` is the pinned level for cache-safe replay only; standalone summaries
+ * `thinkingLevel` is the latest reply's level, for cache-safe replay only; standalone summaries
  * run without thinking. See {@link createSummarizationOptions}.
  */
 export async function generateSummaryWithUsage(
@@ -1195,7 +1195,7 @@ ${SNAPSHOT_AND_DECISION_RULES}`;
  *
  * @param preparation - Pre-calculated preparation from prepareCompaction()
  * @param customInstructions - Optional custom focus for the summary
- * @param thinkingLevel - Effort pinned by the live window for this model, not the current selection.
+ * @param thinkingLevel - Effort of this model's latest reply in the window, not the current selection.
  * @param sessionId - Routing session ID. Without a cache-safe context it is forwarded without
  *   enabling prompt caching; with one it must be the live session's ID so the request lands on
  *   the node holding the cached prefix.

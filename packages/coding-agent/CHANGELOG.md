@@ -9,7 +9,7 @@ This package's release notes are split:
 
 ## Unreleased
 
-- Fix: compaction replays the current window with the model's original reasoning effort, even after a `/thinking` change. Failed or cancelled attempts keep that effort for retries. A saved checkpoint starts a new window ([#610](https://github.com/leo-labs-ai/pi-mono/issues/610)).
+- Fix: compaction replays the current window with the reasoning effort of the model's latest reply, not a `/thinking` change that no reply has used yet. Failed or cancelled attempts keep that effort for retries. A saved checkpoint starts a new window ([#610](https://github.com/leo-labs-ai/pi-mono/issues/610)).
 
 - Fix: `/mcp` now shows a recognized network code or transport reason in the server list and details when a connection fails ([#729](https://github.com/leo-labs-ai/pi-mono/issues/729)).
 

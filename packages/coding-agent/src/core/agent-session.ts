@@ -454,13 +454,13 @@ function getNextCycleIndex(
 	return direction === "forward" ? (currentIndex + 1) % length : (currentIndex - 1 + length) % length;
 }
 
-/** The first effort actually used by this model in the current window, not a later UI selection. */
+/** The effort of this model's latest reply in the current window, not a later UI selection. */
 function getCompactionThinkingLevel(branch: SessionEntry[], model: Model<string>): ThinkingLevel | undefined {
-	// A saved checkpoint retires the pin even when its retained tail includes older replies.
-	// Failed and cancelled attempts append no checkpoint, so retries see the same pin.
-	const start = branch.findLastIndex((entry) => entry.type === "compaction") + 1;
-	for (let i = start; i < branch.length; i++) {
+	// The latest reply's request wrote the cached prefix that the summary request replays.
+	for (let i = branch.length - 1; i >= 0; i--) {
 		const entry = branch[i];
+		// A checkpoint starts a new window, even when its retained tail includes older replies.
+		if (entry.type === "compaction") return undefined;
 		if (entry.type !== "message" || entry.message.role !== "assistant") continue;
 		const message = entry.message;
 		if (

@@ -129,18 +129,26 @@ describe("#610 compaction effort", () => {
 		expect(efforts).toEqual(turns === 1 ? ["low"] : ["low", "low"]);
 	});
 
-	it("keeps an off pin even when later replies used thinking", async () => {
-		const { session } = harness;
-		harness.setResponses([fauxAssistantMessage("First"), fauxAssistantMessage("Second"), summary, summary]);
-		session.setThinkingLevel("off");
-		await session.prompt("One");
-		session.setThinkingLevel("high");
-		await session.prompt("Two");
-		await session.compact();
-		expect(efforts).toEqual([undefined, undefined]);
-	});
+	it.each([
+		{ first: "off", latest: "high", expected: "high" },
+		{ first: "high", latest: "off", expected: undefined },
+	] as const)(
+		"uses the latest reply's effort after a change from $first to $latest",
+		async ({ first, latest, expected }) => {
+			const { session } = harness;
+			harness.setResponses([fauxAssistantMessage("First"), fauxAssistantMessage("Second"), summary, summary]);
+			session.setThinkingLevel(first);
+			await session.prompt("One");
+			session.setThinkingLevel(latest);
+			await session.prompt("Two");
+			// No reply used this selection, so it wrote no cached prefix.
+			session.setThinkingLevel("medium");
+			await session.compact();
+			expect(efforts).toEqual([expected, expected]);
+		},
+	);
 
-	it("uses the initial effort for both automatic summaries after a later turn changes effort", async () => {
+	it("uses the latest effort for both automatic summaries after a later turn changes effort", async () => {
 		const { session, settingsManager } = harness;
 		harness.setResponses([fauxAssistantMessage("First"), fauxAssistantMessage("Second"), summary, summary]);
 		session.setThinkingLevel("medium");
@@ -153,7 +161,23 @@ describe("#610 compaction effort", () => {
 		});
 		await session.prompt("Two");
 		expect(harness.eventsOfType("compaction_end").at(-1)?.reason).toBe("threshold");
-		expect(efforts).toEqual(["medium", "medium"]);
+		expect(efforts).toEqual(["high", "high"]);
+	});
+
+	it("skips a failed reply when looking for the latest effort", async () => {
+		const { session } = harness;
+		harness.setResponses([
+			fauxAssistantMessage("First"),
+			fauxAssistantMessage("Partial", { stopReason: "error", errorMessage: "Interrupted" }),
+			summary,
+			summary,
+		]);
+		session.setThinkingLevel("low");
+		await session.prompt("One");
+		session.setThinkingLevel("high");
+		await session.prompt("Two");
+		await session.compact();
+		expect(efforts).toEqual(["low", "low"]);
 	});
 
 	it("does not borrow another model's pin or enable thinking for standalone fallback", async () => {
