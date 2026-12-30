@@ -64,6 +64,7 @@ const DEFAULT_WEBSOCKET_CONNECT_TIMEOUT_MS = 15_000;
 // The Codex backend accepts zstd-compressed request bodies on the SSE responses
 // endpoint (the same endpoint the official Codex client compresses against).
 const REQUEST_COMPRESSION_ZSTD_LEVEL = 3;
+const CODEX_HTTP_JSON_LIMIT = 8 * 1024 * 1024;
 const CODEX_TOOL_CALL_PROVIDERS = new Set(["openai", "openai-codex", "opencode"]);
 const WEBSOCKET_MESSAGE_TOO_BIG_CLOSE_CODE = 1009;
 const WEBSOCKET_CONNECTION_LIMIT_REACHED_CODE = "websocket_connection_limit_reached";
@@ -227,10 +228,11 @@ function loadNodeZlib(): typeof NodeZlib | null {
 // reject them, so a custom base URL defaults to an uncompressed body. An
 // explicit `compat.supportsZstdRequestCompression` always wins.
 function usesZstdRequestCompression(model: Model<"openai-codex-responses">): boolean {
-	const configured = model.compat?.supportsZstdRequestCompression;
-	if (configured !== undefined) return configured;
-	const baseUrl = model.baseUrl?.trim();
-	if (!baseUrl) return true;
+	return model.compat?.supportsZstdRequestCompression ?? isOfficialCodexBackend(model.baseUrl);
+}
+
+function isOfficialCodexBackend(baseUrl?: string): boolean {
+	if (!baseUrl?.trim()) return true;
 	try {
 		return new URL(baseUrl).host === new URL(DEFAULT_CODEX_BASE_URL).host;
 	} catch {
@@ -423,21 +425,35 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 				}
 			}
 
-			// Compress the request body once for the SSE path. The Codex backend
-			// decodes Content-Encoding: zstd; the WebSocket transport above sends the
-			// uncompressed JSON frame, matching the official Codex client.
-			const compressedBody = usesZstdRequestCompression(model) ? compressRequestBodyZstd(bodyJson) : null;
+			// Leave WebSocket continuation and normal-sized HTTP requests byte-identical.
+			let httpBody = body;
+			let httpBodyJson = bodyJson;
+			if (
+				bodyJson.length > CODEX_HTTP_JSON_LIMIT / 3 && // UTF-8 uses at most three bytes per UTF-16 code unit.
+				isOfficialCodexBackend(model.baseUrl) &&
+				new TextEncoder().encode(bodyJson).byteLength > CODEX_HTTP_JSON_LIMIT
+			) {
+				const input = omitDuplicateHistoricalToolImages(body.input);
+				if (input !== body.input) {
+					httpBody = { ...body, input };
+					httpBodyJson = JSON.stringify(httpBody);
+				}
+			}
+			// Let the backend judge remaining oversized JSON: zstd may still make it fit.
+			const compressedBody = usesZstdRequestCompression(model) ? compressRequestBodyZstd(httpBodyJson) : null;
 			if (compressedBody) {
 				sseHeaders.set("content-encoding", "zstd");
 			} else {
 				sseHeaders.delete("content-encoding");
 			}
-			const sseBody: Uint8Array<ArrayBuffer> | string = compressedBody ?? bodyJson;
+			const sseBody: Uint8Array<ArrayBuffer> | string = compressedBody ?? httpBodyJson;
 
 			// Fetch with retry logic for rate limits and transient errors
 			let response: Response | undefined;
 			let lastError: Error | undefined;
 			const maxRetries = options?.maxRetries ?? DEFAULT_MAX_RETRIES;
+			const notifyResponse = (reply: Response) =>
+				options?.onResponse?.({ status: reply.status, headers: headersToRecord(reply.headers) }, model);
 
 			for (let attempt = 0; attempt <= maxRetries; attempt++) {
 				if (options?.signal?.aborted) {
@@ -466,10 +482,9 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 					} finally {
 						combinedSignal.cleanup();
 					}
-					await options?.onResponse?.(
-						{ status: response.status, headers: headersToRecord(response.headers) },
-						model,
-					);
+					// Once the server rejects this body, even a failed observer or diagnostic must not resend it.
+					if (response.status === 413) break;
+					await notifyResponse(response);
 
 					if (response.ok) {
 						break;
@@ -515,6 +530,21 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 				}
 			}
 
+			if (response?.status === 413) {
+				try {
+					await notifyResponse(response);
+				} catch {
+					// Keep the server's size diagnosis even if the observer failed.
+				}
+				let errorText = "";
+				try {
+					if (!options?.signal?.aborted) errorText = await response.text();
+				} catch {
+					// A disconnected server may not send the exact limit.
+				}
+				if (options?.signal?.aborted) throw new Error("Request was aborted");
+				throw codexRequestTooLarge(httpBody, httpBodyJson, compressedBody?.byteLength, errorText);
+			}
 			if (!response?.ok) {
 				throw lastError ?? new Error("Failed after retries");
 			}
@@ -751,6 +781,51 @@ function resolveCodexWebSocketUrl(baseUrl?: string): string {
 	if (url.protocol === "https:") url.protocol = "wss:";
 	if (url.protocol === "http:") url.protocol = "ws:";
 	return url.toString();
+}
+
+// onPayload may replace the transcript with opaque wire data, including an array of primitives.
+function isTranscriptInput(input: unknown): input is ResponseInput {
+	return (
+		Array.isArray(input) &&
+		input.every((item: unknown) => item !== null && typeof item === "object" && ("role" in item || "type" in item))
+	);
+}
+
+function omitDuplicateHistoricalToolImages(input: ResponseInput | undefined): ResponseInput | undefined {
+	if (!isTranscriptInput(input)) return input;
+	const lastUser = input.findLastIndex((item) => "role" in item && item.role === "user");
+	if (lastUser <= 0) return input;
+	const laterImages = new Map<string, string>();
+	let projected: ResponseInput | undefined;
+	for (let i = input.length - 1; i >= 0; i--) {
+		const item = input[i];
+		if (item.type !== "function_call_output" || !item.call_id || typeof item.output === "string") continue;
+		// Limit substitution to single-image results so the note can identify the retained copy.
+		const index = item.output.findIndex((block) => block.type === "input_image");
+		const image = item.output[index];
+		if (image?.type !== "input_image" || item.output.findLastIndex((block) => block.type === "input_image") !== index)
+			continue;
+		if (
+			image.detail !== "auto" ||
+			image.prompt_cache_breakpoint ||
+			image.file_id ||
+			!image.image_url?.startsWith("data:")
+		)
+			continue;
+		const retainedCall = laterImages.get(image.image_url);
+		if (i < lastUser && retainedCall) {
+			const output = item.output.slice();
+			output[index] = {
+				type: "input_text",
+				text: `[Identical image retained in a later tool result: ${retainedCall}.]`,
+			};
+			projected ??= input.slice();
+			projected[i] = { ...item, output };
+		} else {
+			laterImages.set(image.image_url, item.call_id);
+		}
+	}
+	return projected ?? input;
 }
 
 // ============================================================================
@@ -1695,6 +1770,57 @@ async function processWebSocketStream(
 // ============================================================================
 // Error Handling
 // ============================================================================
+
+function codexRequestTooLarge(
+	body: RequestBody,
+	json: string,
+	compressedBytes: number | undefined,
+	response: string,
+): Error {
+	const bytes = new TextEncoder().encode(json).byteLength;
+	const limit = /\b8 MiB limit\b/i.test(response) ? "the 8 MiB limit" : "the server's size limit";
+	const wireSize = compressedBytes === undefined ? "" : ` (${compressedBytes} bytes sent with zstd)`;
+	let breakdown = "";
+	try {
+		breakdown = `Largest parts: ${largestRequestParts(body, bytes)}. `;
+	} catch {
+		// A custom payload may not serialize twice. The sent JSON still gives the exact total.
+	}
+	return new Error(
+		`Codex SSE API error (413): Request exceeds ${limit}; JSON request body: ${bytes} bytes${wireSize}. ` +
+			`${breakdown}Start a new session with a short recap, or retry with smaller inputs or attachments.`,
+	);
+}
+
+function largestRequestParts(body: RequestBody, bytes: number): string {
+	const encoder = new TextEncoder();
+	const contributors = new Map<string, number>();
+	for (const key of ["instructions", "tools"] as const) {
+		if (body[key] !== undefined) contributors.set(key, encoder.encode(JSON.stringify(body[key])).byteLength);
+	}
+	if (isTranscriptInput(body.input)) {
+		for (const item of body.input) {
+			const kind = requestInputKind(item);
+			const itemBytes = encoder.encode(JSON.stringify(item)).byteLength;
+			contributors.set(kind, (contributors.get(kind) ?? 0) + itemBytes);
+		}
+	} else if (body.input !== undefined) {
+		contributors.set("input", encoder.encode(JSON.stringify(body.input)).byteLength);
+	}
+	const counted = [...contributors.values()].reduce((total, size) => total + size, 0);
+	contributors.set("other fields and JSON structure", Math.max(0, bytes - counted));
+	return [...contributors.entries()]
+		.sort((a, b) => b[1] - a[1])
+		.slice(0, 3)
+		.map(([kind, size]) => `${kind}: ${size} bytes`)
+		.join(", ");
+}
+
+function requestInputKind(item: ResponseInput[number]): string {
+	if (item.type === "additional_tools") return "tools";
+	if ("role" in item) return `${item.role} message`;
+	return item.type ?? "input item";
+}
 
 async function parseErrorResponse(response: Response): Promise<{ message: string; friendlyMessage?: string }> {
 	const raw = await response.text();
