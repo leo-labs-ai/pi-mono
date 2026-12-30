@@ -34,6 +34,86 @@ import type {
 
 export type AgentEventSink = (event: AgentEvent) => Promise<void> | void;
 
+/** Append-only log populated by message_end listeners. Positions must stay stable for the run. */
+export interface AgentMessageLog {
+	readonly length: number;
+	/** The original message object, or undefined for a non-message entry. */
+	at(index: number): AgentMessage | undefined;
+}
+
+/** Borrow consecutive messages from session storage until a hook or agent_end needs the live array. */
+class RunMessages {
+	private log: AgentMessageLog | undefined;
+	private cursor: number;
+	private readonly parts: (AgentMessage | { start: number; end: number })[] = [];
+	private readonly messages: AgentMessage[] = [];
+
+	constructor(log?: AgentMessageLog) {
+		this.log = log;
+		this.cursor = log?.length ?? 0;
+	}
+
+	push(message: AgentMessage): void {
+		if (!this.log) {
+			this.messages.push(message);
+			return;
+		}
+		// Request contexts can be replaced or compacted. Only borrow exact matches from the raw log.
+		let contiguous = true;
+		while (this.cursor < this.log.length) {
+			const index = this.cursor++;
+			const stored = this.log.at(index);
+			if (!stored) continue;
+			if (stored !== message) {
+				contiguous = false;
+				continue;
+			}
+			const last = this.parts.at(-1);
+			if (contiguous && last && !("role" in last)) last.end = index + 1;
+			else this.parts.push({ start: index, end: index + 1 });
+			return;
+		}
+		// Custom messages and disconnected listeners may not persist the original object.
+		this.parts.push(message);
+	}
+
+	turn(message: AssistantMessage, toolResults: ToolResultMessage[], context: AgentContext): PrepareNextTurnContext {
+		if (!this.log) return { message, toolResults, context, newMessages: this.messages };
+		const run = this;
+		let replacement: AgentMessage[] | undefined;
+		return {
+			message,
+			toolResults,
+			context,
+			get newMessages() {
+				return replacement ?? run.read();
+			},
+			set newMessages(value) {
+				// Replacing the hook's property must not replace the loop's own array.
+				replacement = value;
+			},
+		};
+	}
+
+	read(): AgentMessage[] {
+		if (this.log) {
+			for (const part of this.parts) {
+				if ("role" in part) {
+					this.messages.push(part);
+					continue;
+				}
+				for (let i = part.start; i < part.end; i++) {
+					const message = this.log.at(i);
+					if (message) this.messages.push(message);
+				}
+			}
+			this.parts.length = 0;
+			this.log = undefined;
+		}
+		return this.messages;
+	}
+}
+
 /**
  * Request identity of agent loops: pi-ai's defaults with provider attribution to pi. `AgentLoopConfig.identity`
  * overrides it field by field.
@@ -115,9 +195,11 @@ export async function runAgentLoop(
 	emit: AgentEventSink,
 	signal: AbortSignal | undefined,
 	streamFn: StreamFn,
+	log?: AgentMessageLog,
 ): Promise<AgentMessage[]> {
 	const initialMessages = declareToolChanges(context, prompts);
-	const newMessages: AgentMessage[] = [...initialMessages];
+	const newMessages = new RunMessages(log);
+	const promptStart = context.messages.length;
 	const currentContext: AgentContext = {
 		...context,
 		messages: [...context.messages, ...initialMessages],
@@ -129,9 +211,11 @@ export async function runAgentLoop(
 		await emit({ type: "message_start", message });
 		await emit({ type: "message_end", message });
 	}
+	// A listener can mutate the caller's prompts while events are being delivered. Return the original snapshot.
+	for (let i = promptStart; i < currentContext.messages.length; i++) newMessages.push(currentContext.messages[i]);
 
 	await runLoop(currentContext, newMessages, config, signal, emit, streamFn ?? getDefaultStreamFn());
-	return newMessages;
+	return newMessages.read();
 }
 
 export async function runAgentLoopContinue(
@@ -140,6 +224,7 @@ export async function runAgentLoopContinue(
 	emit: AgentEventSink,
 	signal: AbortSignal | undefined,
 	streamFn: StreamFn,
+	log?: AgentMessageLog,
 ): Promise<AgentMessage[]> {
 	if (context.messages.length === 0) {
 		throw new Error("Cannot continue: no messages in context");
@@ -149,14 +234,14 @@ export async function runAgentLoopContinue(
 		throw new Error("Cannot continue from message role: assistant");
 	}
 
-	const newMessages: AgentMessage[] = [];
+	const newMessages = new RunMessages(log);
 	const currentContext: AgentContext = { ...context };
 
 	await emit({ type: "agent_start" });
 	await emit({ type: "turn_start" });
 
 	await runLoop(currentContext, newMessages, config, signal, emit, streamFn ?? getDefaultStreamFn());
-	return newMessages;
+	return newMessages.read();
 }
 
 function createAgentStream(): EventStream<AgentEvent, AgentMessage[]> {
@@ -171,7 +256,7 @@ function createAgentStream(): EventStream<AgentEvent, AgentMessage[]> {
  */
 async function runLoop(
 	initialContext: AgentContext,
-	newMessages: AgentMessage[],
+	newMessages: RunMessages,
 	initialConfig: AgentLoopConfig,
 	signal: AbortSignal | undefined,
 	emit: AgentEventSink,
@@ -252,15 +337,10 @@ async function runLoop(
 			newMessages.push(message);
 
 			if (message.stopReason === "error" || message.stopReason === "aborted") {
-				lastCompletedTurn = {
-					message,
-					toolResults: [],
-					context: currentContext,
-					newMessages,
-				};
+				lastCompletedTurn = newMessages.turn(message, [], currentContext);
 				await config.finishTurn?.(lastCompletedTurn, signal);
 				await emit({ type: "turn_end", message, toolResults: [] });
-				await emit({ type: "agent_end", messages: newMessages });
+				await emit({ type: "agent_end", messages: newMessages.read() });
 				return;
 			}
 
@@ -286,17 +366,12 @@ async function runLoop(
 				}
 			}
 
-			lastCompletedTurn = {
-				message,
-				toolResults,
-				context: currentContext,
-				newMessages,
-			};
+			lastCompletedTurn = newMessages.turn(message, toolResults, currentContext);
 			const decision = await config.finishTurn?.(lastCompletedTurn, signal);
 			await emit({ type: "turn_end", message, toolResults });
 
 			if (decision?.action === "end") {
-				await emit({ type: "agent_end", messages: newMessages });
+				await emit({ type: "agent_end", messages: newMessages.read() });
 				return;
 			}
 
@@ -326,7 +401,7 @@ async function runLoop(
 		break;
 	}
 
-	await emit({ type: "agent_end", messages: newMessages });
+	await emit({ type: "agent_end", messages: newMessages.read() });
 }
 
 /**

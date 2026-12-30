@@ -1,12 +1,6 @@
 import type { AssistantMessage } from "@leo-labs-ai/pi-ai";
 import type { SessionEntry } from "./session-manager.ts";
 
-/**
- * Prompt-cache TTL: idle gaps longer than this are worth mentioning as the
- * likely cause of a miss. Anthropic's default cache TTL is 5 minutes.
- */
-export const CACHE_TTL_MS = 5 * 60 * 1000;
-
 /** Per-turn misses at or below this are cache breakpoint granularity noise. */
 const NOISE_FLOOR_TOKENS = 1024;
 
@@ -14,10 +8,12 @@ const NOISE_FLOOR_TOKENS = 1024;
 export interface CacheMiss {
 	/** Prompt tokens that were in the previous turn's prompt but not read from cache. */
 	missedTokens: number;
-	/** Extra dollars paid vs. a full cache hit; 0 when pricing is unknown. */
+	/** Estimated extra dollars vs. a full cache hit, derived from usage and rates. */
 	missedCost: number;
-	/** Milliseconds since the previous request (which last refreshed the cache). */
+	/** Milliseconds since the previous request, including cache warming. */
 	idleMs: number;
+	/** Lifetime used by the preceding request, if known. */
+	previousTtlMs: number | undefined;
 	/** True when the model changed relative to the previous request. */
 	modelChanged: boolean;
 }
@@ -29,13 +25,16 @@ export interface CacheWasteTotals {
 	missCount: number;
 }
 
-/** Minimal pricing lookup, satisfied by ModelRuntime. Cost is $/million tokens. */
+/** Pricing and optional live cache lifetimes from ModelRuntime. Cost is $/million tokens. */
 export interface ModelPriceSource {
 	getModel(provider: string, modelId: string): { cost: { cacheRead: number } } | undefined;
+	getRequestCacheTtlMs?(message: AssistantMessage): number | undefined;
 }
 
 /** The last request seen by the scan; everything in its prompt should be cached. */
 interface PreviousRequest {
+	/** Cache warming entries have no assistant message or recorded retention tier. */
+	message?: AssistantMessage;
 	promptTokens: number;
 	modelKey: string;
 	timestamp: number;
@@ -70,10 +69,8 @@ function detectMiss(
 	const missedTokens = Math.min(prev.promptTokens, promptTokens) - usage.cacheRead;
 	if (missedTokens <= NOISE_FLOOR_TOKENS) return undefined;
 
-	// Extra cost = missed tokens billed at the actual paid rate (input/cacheWrite,
-	// incl. write premium) instead of the cache-read rate. Missed tokens can only
-	// land in the input or cacheWrite buckets, so the paid rate comes straight
-	// from this message's own cost breakdown.
+	// Estimate the difference between the average input/write rate and a cache read.
+	// The message's usage breakdown cannot verify an actual provider charge.
 	const paidTokens = usage.input + usage.cacheWrite;
 	const paidPerToken = paidTokens > 0 ? (usage.cost.input + usage.cost.cacheWrite) / paidTokens : 0;
 	const readPerToken =
@@ -85,6 +82,7 @@ function detectMiss(
 		missedTokens,
 		missedCost: missedTokens * Math.max(0, paidPerToken - readPerToken),
 		idleMs: Math.max(0, message.timestamp - prev.timestamp),
+		previousTtlMs: prev.message && models.getRequestCacheTtlMs?.(prev.message),
 		modelChanged: `${message.provider}/${message.model}` !== prev.modelKey,
 	};
 }
@@ -94,6 +92,7 @@ function asPreviousRequest(message: AssistantMessage, reportedCache: boolean): P
 	const promptTokens = usage.input + usage.cacheRead + usage.cacheWrite;
 	if (promptTokens <= 0) return undefined;
 	return {
+		message,
 		promptTokens,
 		modelKey: `${message.provider}/${message.model}`,
 		timestamp: message.timestamp,

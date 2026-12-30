@@ -1,4 +1,4 @@
-import type { AgentMessage } from "@leo-labs-ai/pi-agent-core";
+import type { AgentMessage, AgentMessageLog } from "@leo-labs-ai/pi-agent-core";
 import {
 	type AssistantMessage,
 	getCurrentSystemMessage,
@@ -1595,6 +1595,20 @@ export class SessionManager {
 	getHeader(): SessionHeader | null {
 		const h = this.fileEntries.find((e) => e.type === "session");
 		return h ? (h as SessionHeader) : null;
+	}
+
+	/** A run borrows the raw append-only log, not the active branch or compacted projection. */
+	getMessageLog(): AgentMessageLog {
+		const entries = this.fileEntries;
+		return {
+			get length() {
+				return entries.length;
+			},
+			at(index) {
+				const entry = entries[index];
+				return entry?.type === "message" ? entry.message : undefined;
+			},
+		};
 	}
 
 	/** Number of session entries (excludes header), without copying them like `getEntries()`. */

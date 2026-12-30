@@ -26,6 +26,7 @@ import {
 	type DeferredFetchOptions,
 	type DeferredHandle,
 	getOpenCodeSessionHeaders,
+	getPromptCacheTtlMs,
 	type ImageApi,
 	type ImageModel,
 	type ImagesContext,
@@ -196,6 +197,7 @@ export class ModelRuntime implements Models {
 	private readonly providerAvailabilitySeq = new Map<string, number>();
 	private availabilityError: string | undefined;
 	private readonly credentialOperations = new Map<string, Promise<unknown>>();
+	private readonly requestCacheLifetimes = new WeakMap<AssistantMessage, number>();
 
 	private constructor(
 		credentials: RuntimeCredentials,
@@ -741,6 +743,11 @@ export class ModelRuntime implements Models {
 		return this.stream(model, context, options).result();
 	}
 
+	/** Only live responses have a known retention tier. Never infer one from current settings on resume. */
+	getRequestCacheTtlMs(message: AssistantMessage): number | undefined {
+		return this.requestCacheLifetimes.get(message);
+	}
+
 	streamSimple(model: Model<Api>, context: Context, options?: ModelsSimpleStreamOptions): AssistantMessageEventStream {
 		const transcript = normalizeContext(context);
 		if (isVirtualModel(model)) {
@@ -768,14 +775,30 @@ export class ModelRuntime implements Models {
 				options?.signal,
 			);
 		}
+		let ttlMs: number | undefined;
+		const recordLifetime = (message: AssistantMessage | undefined) => {
+			if (message && ttlMs !== undefined) {
+				this.requestCacheLifetimes.set(message, ttlMs);
+				ttlMs = undefined;
+			}
+		};
 		return lazyStream(
 			model,
 			async () => {
 				assertChatModel(model);
 				const prepared = await this.prepareRequest(model, options);
-				return prepared.provider.streamSimple(prepared.model, transcript, prepared.options as SimpleStreamOptions);
+				const requestOptions = prepared.options as SimpleStreamOptions;
+				ttlMs = getPromptCacheTtlMs(prepared.model, requestOptions);
+				return prepared.provider.streamSimple(prepared.model, transcript, requestOptions);
 			},
-			undefined,
+			{
+				// A terminal event resolves the caller's result before the iterator finishes.
+				onEvent(event) {
+					if (event.type === "done") recordLifetime(event.message);
+					else if (event.type === "error") recordLifetime(event.error);
+				},
+				onResult: recordLifetime,
+			},
 			options?.signal,
 		);
 	}

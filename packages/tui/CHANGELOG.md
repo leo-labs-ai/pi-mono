@@ -9,6 +9,8 @@ This package's release notes are split:
 
 ## Unreleased
 
+- Fix: a height-only terminal resize keeps the reader's scroll position instead of clearing and replaying the transcript. When the terminal grows taller than the transcript, the renderer redraws so the screen and cursor stay aligned ([#624](https://github.com/leo-labs-ai/pi-mono/issues/624)).
+
 - Regular-screen hosts can read the last visible rows and query whether the terminal supports interactive output. ([#710](https://github.com/leo-labs-ai/pi-mono/issues/710)).
 
 - `TuiAltScreen`: new `tui.altScreen.copy` binding (default `super+c`) copies the active fullscreen selection. Fullscreen mouse tracking makes the selection application-owned, so terminals such as Rex that forward Cmd+C as a Kitty `super+c` key had nothing to copy (leo-labs-ai/pi-mono#656). The key passes through when no selection is active.

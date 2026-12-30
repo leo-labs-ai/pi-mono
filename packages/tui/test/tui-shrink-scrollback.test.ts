@@ -2,7 +2,7 @@ import assert from "node:assert";
 import { describe, it } from "node:test";
 import { type Component, CURSOR_MARKER } from "../src/tui.ts";
 import { TuiMainScreen } from "../src/tui-main-screen.ts";
-import { VirtualTerminal } from "./virtual-terminal.ts";
+import { LoggingVirtualTerminal } from "./virtual-terminal.ts";
 
 const HEIGHT = 6;
 
@@ -15,23 +15,6 @@ class Lines implements Component {
 	}
 
 	invalidate(): void {}
-}
-
-class LoggingVirtualTerminal extends VirtualTerminal {
-	private writes: string[] = [];
-
-	override write(data: string): void {
-		this.writes.push(data);
-		super.write(data);
-	}
-
-	getWrites(): string {
-		return this.writes.join("");
-	}
-
-	clearWrites(): void {
-		this.writes = [];
-	}
 }
 
 /** 30 transcript lines, a status row and a prompt row. Viewport top is 26 at height 6. */

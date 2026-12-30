@@ -86,10 +86,16 @@ const COLLAPSED_ARGS_CHARS = 100;
 
 /**
  * Generic tool call header: the title followed by the arguments. Collapsed, they are `key=value`
- * pairs on the title line, cut to {@link COLLAPSED_ARGS_CHARS}. Expanded, each is a `key: value`
- * line below the title, with strings shown raw and continuation lines indented.
+ * pairs on the title line, cut to {@link COLLAPSED_ARGS_CHARS} by default. Expanded, each is a
+ * `key: value` line below the title, with strings shown raw and continuation lines indented.
  */
-export function formatToolCallWithArgs(title: string, args: unknown, theme: Theme, expanded: boolean): string {
+export function formatToolCallWithArgs(
+	title: string,
+	args: unknown,
+	theme: Theme,
+	expanded: boolean,
+	maxChars = COLLAPSED_ARGS_CHARS,
+): string {
 	const header = theme.fg("toolTitle", theme.bold(title));
 	if (args == null) return header;
 	const entries =
@@ -105,7 +111,7 @@ export function formatToolCallWithArgs(title: string, args: unknown, theme: Them
 		return `${header}\n${theme.fg("muted", lines.join("\n"))}`;
 	}
 	const pairs = entries.map(([key, value]) => `${key}=${JSON.stringify(value) ?? String(value)}`).join(" ");
-	const preview = pairs.length > COLLAPSED_ARGS_CHARS ? `${pairs.slice(0, COLLAPSED_ARGS_CHARS - 3)}...` : pairs;
+	const preview = pairs.length > maxChars ? `${pairs.slice(0, maxChars - 3)}...` : pairs;
 	return `${header} ${theme.fg("muted", preview)}`;
 }
 

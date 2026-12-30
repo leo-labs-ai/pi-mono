@@ -237,7 +237,7 @@ function resolveSpawnContext(
 	cwd: string,
 	spawnHook: BashSpawnHook | undefined,
 	exposeSessionEnvironment: boolean,
-	ctx: ExtensionContext | undefined,
+	ctx: Partial<ExtensionContext> | undefined,
 	shellEnvironmentPolicy: ShellEnvironmentPolicy | undefined,
 ): BashSpawnContext {
 	const env = filterShellEnv(getShellEnv(), shellEnvironmentPolicy);
@@ -247,10 +247,12 @@ function resolveSpawnContext(
 	delete env.PI_MODEL;
 	delete env.PI_REASONING_LEVEL;
 	if (exposeSessionEnvironment && ctx) {
-		const model = ctx.model;
-		env.PI_SESSION_ID = ctx.sessionManager.getSessionId();
-		const sessionFile = ctx.sessionManager.getSessionFile();
-		if (sessionFile) env.PI_SESSION_FILE = sessionFile;
+		const { model, sessionManager } = ctx;
+		if (sessionManager) {
+			env.PI_SESSION_ID = sessionManager.getSessionId();
+			const sessionFile = sessionManager.getSessionFile();
+			if (sessionFile) env.PI_SESSION_FILE = sessionFile;
+		}
 		if (model) {
 			env.PI_PROVIDER = model.provider;
 			env.PI_MODEL = model.id;
