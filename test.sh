@@ -81,4 +81,8 @@ for name in CI GITHUB_ACTIONS; do
 done
 
 echo "Running tests without API keys in isolated home: $test_root/home"
-env -i "${test_env[@]}" npm test
+if [[ ${1-} == --shard ]]; then
+	env -i "${test_env[@]}" node scripts/ci/run-shard.mjs "$2" "$3" "$4"
+else
+	env -i "${test_env[@]}" npm test
+fi

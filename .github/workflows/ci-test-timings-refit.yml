@@ -1,0 +1,59 @@
+name: Refit CI test timings
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-test-timings-refit
+  cancel-in-progress: true
+
+jobs:
+  refit:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Read successful CI samples and prepare the timing-only patch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          samples=$(mktemp -d)
+          gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?status=success&per_page=5" \
+            --jq '.workflow_runs[] | select(.head_repository.id == .repository.id) | .id' > "$samples/runs"
+          while read -r run; do
+            gh api "repos/$GH_REPO/actions/runs/$run/artifacts" \
+              --jq '[.artifacts[] | select(.expired == false and (.name | test("^test-timings-[0-9]+-[0-9]+$")))]
+                    | group_by(.name | split("-")[2])[] | max_by(.id) | .id' > "$samples/ids"
+            while read -r id; do
+              # Treat PR output as data. Never extract archive paths or execute PR scripts.
+              gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > "$samples/report.zip"
+              unzip -p "$samples/report.zip" timings.json > "$samples/$id.json"
+            done < "$samples/ids"
+          done < "$samples/runs"
+          shopt -s nullglob
+          node scripts/ci-test-shards.mjs refit "$samples"/*.json
+          git diff -- .github/test-timings.json > "$RUNNER_TEMP/test-timings.patch"
+          git diff --stat -- .github/test-timings.json
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-timings-pr
+          path: ${{ runner.temp }}/test-timings.patch
+          if-no-files-found: error
+          retention-days: 14

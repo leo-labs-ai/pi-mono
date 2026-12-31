@@ -5,57 +5,26 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions: {}
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  # Unit tests never ran on PRs: fork-safety-check covers lint/typecheck/build only,
-  # and release.yml runs a subset after code has already landed. That gap let a
-  # provider-transport regression sit on main with three red tests (see #467).
-  unit-tests:
+  # Both jobs already install and build. Split the suite across those same runners.
+  tests:
+    name: ${{ matrix.check }}
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - { check: unit-tests, shard: 0, depth: 1 }
+          - { check: fork-safety-check, shard: 1, depth: 0 }
     # Requires sudo/apt for native build dependencies; ARC runs non-root.
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 24
-          registry-url: 'https://npm.pkg.github.com'
-          cache: npm
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev fd-find ripgrep
-          sudo ln -s "$(which fdfind)" /usr/local/bin/fd
-
-      - name: Install dependencies
-        env:
-          # Organization-owned packages are accessible through this repository token.
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npm ci --ignore-scripts
-
-      - name: Build workspace declarations
-        run: npm run build
-
-      - name: Build the pi-env daemon
-        run: npm run build:daemon --workspace packages/env
-
-      # test.sh runs the suite in an isolated HOME with every provider credential
-      # blanked, so live-API tests skip rather than flake or leak.
-      - name: Unit tests
-        run: ./test.sh
-
-  fork-safety-check:
-    # Requires sudo/apt for native build dependencies; ARC runs non-root.
-    runs-on: ubuntu-latest
+    timeout-minutes: 65
     permissions:
       contents: read
       packages: read   # read published @leo-labs-ai/pi-* dependencies from GitHub Packages
@@ -99,7 +68,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ matrix.depth }}
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -123,15 +93,34 @@ jobs:
       - name: Build workspace declarations
         run: npm run build
 
+      - name: Build the pi-env daemon
+        if: matrix.shard == 0
+        run: npm run build:daemon --workspace packages/env
+
+      # Keep both shards inside the isolated HOME and credential allowlist.
+      - name: Unit tests
+        run: ./test.sh --shard "${{ matrix.shard }}" "${{ strategy.job-total }}" "$RUNNER_TEMP/timings.json"
+
+      - name: Save file timings
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-timings-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/timings.json
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Fork canonical check
+        if: matrix.check == 'fork-safety-check'
         run: npm run check
 
       # Blocking on error-severity depcruise boundary rules (fork-added files only);
       # warn-severity cycles/orphans and knip findings remain advisory (printed, exit 0).
       - name: Static analysis - fork delta (knip + dependency-cruiser)
+        if: matrix.check == 'fork-safety-check'
         run: npm run lint:fork-delta
 
       - name: Source CLI smoke
+        if: matrix.check == 'fork-safety-check'
         run: ./pi-test.sh --no-env --version
 
   # Upstream 1.0.0 (a4715ec9b): runs pi's MCP client from source against the pinned

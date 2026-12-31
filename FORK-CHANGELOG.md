@@ -6,6 +6,10 @@ Release numbers track the fork's GitHub Packages releases, versioned in lockstep
 
 ## [Unreleased]
 
+### CI test sharding
+
+- CI splits tests by recorded duration across `unit-tests` and `fork-safety-check`. Read both checks for full coverage. A manual workflow prepares timing updates for review.
+
 ### Session history
 
 - `pi session-history` recognizes normalized working directories, including case differences on Windows, when listing sessions and recording project moves. The command also appears in the CLI synopsis and subcommand help list ([#721](https://github.com/leo-labs-ai/pi-mono/issues/721)).
