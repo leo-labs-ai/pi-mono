@@ -26,9 +26,14 @@ interface BashTask {
 	exitCode?: number;
 }
 
+type ManualCompactionWait = () => Promise<void> | undefined;
+
 // Defer activation until every session_start handler has had a chance to install a backend.
 // The event belongs to one dispatch; no running task is shared between sessions.
-const starters = new WeakMap<SessionStartEvent, () => { tool: ToolDefinition; cancelAll: () => void }>();
+const starters = new WeakMap<
+	SessionStartEvent,
+	(getWait: ManualCompactionWait) => { tool: ToolDefinition; cancelAll: () => void }
+>();
 
 export function takeBashTaskStarter(event: SessionStartEvent) {
 	const start = starters.get(event);
@@ -44,10 +49,10 @@ export default function bashTasks(pi: ExtensionAPI): void {
 	const limit = Number(process.env.PI_BASH_BG_MAX);
 	const maxTasks = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 32) : 32;
 	pi.on("session_start", (event, ctx) => {
-		if (ctx.mode === "tui" || ctx.mode === "rpc") starters.set(event, () => start(ctx));
+		if (ctx.mode === "tui" || ctx.mode === "rpc") starters.set(event, (getWait) => start(ctx, getWait));
 	});
 
-	function start(ctx: ExtensionContext) {
+	function start(ctx: ExtensionContext, getManualCompactionWait: ManualCompactionWait) {
 		const session = ctx.sessionManager;
 		const nested = new WeakSet<object>();
 		const offCall = pi.on("tool_call", (event) => {
@@ -212,8 +217,7 @@ export default function bashTasks(pi: ExtensionAPI): void {
 						error: null,
 						outputPath,
 					};
-					const settle = (error: string | null, exitCode?: number) => {
-						pending.delete(controller);
+					const settle = async (error: string | null, exitCode?: number) => {
 						if (!active.delete(id)) return;
 						publish();
 						const cancelled = controller.signal.aborted || signal?.aborted;
@@ -226,6 +230,11 @@ export default function bashTasks(pi: ExtensionAPI): void {
 							exitCode,
 							updatedAt: Date.now(),
 						};
+						// A follow-up starts a turn immediately when nothing is streaming. Keep the
+						// wake cancellable by abort, tree changes and disposal until the summary ends.
+						const wait = getManualCompactionWait();
+						if (wait) await wait;
+						if (!pending.delete(controller) || session.getSessionId() !== sessionId) return;
 						pi.sendMessage(
 							{
 								customType: "bash-task",
@@ -242,14 +251,14 @@ export default function bashTasks(pi: ExtensionAPI): void {
 					void execution.then(
 						(completed) => {
 							const { exit_code } = completed.structuredContent as { exit_code: number };
-							settle(completed.isError ? `exit code ${exit_code}` : null, exit_code);
+							return settle(completed.isError ? `exit code ${exit_code}` : null, exit_code);
 						},
 						(error: unknown) => {
 							// Shell errors may include the entire output. Keep that in the private log.
 							const timeout =
 								error instanceof Error &&
 								error.message.includes(`Command timed out after ${input.timeout} seconds.`);
-							settle(
+							return settle(
 								timeout
 									? `timed out after ${input.timeout} seconds`
 									: "Command stopped before returning an exit code",

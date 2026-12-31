@@ -8,7 +8,14 @@ import { notifySessionTreeCommit } from "../../src/core/session-tree-commit.ts";
 import { createBashToolDefinition } from "../../src/core/tools/bash.ts";
 import { wrapToolDefinition } from "../../src/core/tools/tool-definition-wrapper.ts";
 import { builtInExtensions } from "../../src/extensions/index.ts";
-import { createHarness, getMessageText, getToolResult, type Harness, type HarnessOptions } from "./harness.ts";
+import {
+	createHarness,
+	createTestUiContext,
+	getMessageText,
+	getToolResult,
+	type Harness,
+	type HarnessOptions,
+} from "./harness.ts";
 
 const extensionFactories = builtInExtensions.filter((e) => e.name === "bash-tasks");
 
@@ -145,6 +152,89 @@ describe.skipIf(process.platform === "win32")("Bash background tasks", () => {
 			if (outputPath) await unlink(outputPath);
 		}
 	});
+
+	// #227: hold the summary open until the shell has left the activity list.
+	it.each(["shell first", "summary first", "abort", "branch change"])(
+		"respects manual compaction when a Bash task finishes (%s)",
+		async (order) => {
+			vi.stubEnv("PI_BASH_AUTO_BACKGROUND_SECONDS", "0.05");
+			const summary = Promise.withResolvers<void>();
+			const activity: unknown[] = [];
+			const harness = await createHarness({
+				settings: { compaction: { keepRecentTokens: 1 } },
+				extensionFactories: [
+					...extensionFactories,
+					(pi) => {
+						pi.events.on("footer-activity:set", (data) => activity.push(data));
+						pi.on("session_before_compact", async ({ preparation }) => {
+							await summary.promise;
+							return {
+								compaction: {
+									summary: "manual summary",
+									firstKeptEntryId: preparation.firstKeptEntryId,
+									tokensBefore: preparation.tokensBefore,
+								},
+							};
+						});
+					},
+				],
+			});
+			const { session } = harness;
+			let log: string | undefined;
+			try {
+				await session.bindExtensions({ mode: "rpc", uiContext: createTestUiContext() });
+				harness.setResponses([fauxAssistantMessage("prior response")]);
+				await session.prompt("Seed the summary");
+				const result = await call(harness, { command: "echo ready; sleep 0.65; echo late" });
+				const { id, outputPath } = result.details as { id: string; outputPath: string };
+				log = outputPath;
+				expect(activity.at(-1)).toMatchObject({ source: "bash", items: [{ id }] });
+				harness.setResponses([
+					fauxAssistantMessage([fauxToolCall("bash", { command: "echo followup", run_in_background: false })], {
+						stopReason: "toolUse",
+					}),
+					fauxAssistantMessage("finished"),
+				]);
+				harness.events.length = 0;
+				const compact = session.compact();
+				if (order === "summary first") {
+					summary.resolve();
+					await compact;
+					expect(activity.at(-1)).toMatchObject({ items: [{ id }] });
+				} else {
+					await vi.waitFor(() => expect(activity.at(-1)).toEqual({ source: "bash", items: [] }), {
+						timeout: 3000,
+					});
+					expect(session.isCompacting).toBe(true);
+					if (order === "branch change") notifySessionTreeCommit(harness.sessionManager);
+					const abort = order === "abort" ? session.abort() : undefined;
+					summary.resolve();
+					if (abort) {
+						await expect(compact).rejects.toThrow("Compaction cancelled");
+						await abort;
+					} else {
+						await compact;
+					}
+				}
+				const cancelled = order === "abort" || order === "branch change";
+				if (!cancelled) await vi.waitFor(() => expect(harness.getPendingResponseCount()).toBe(0));
+				await session.waitForIdle();
+				const trace = harness.events
+					.map((event) => event.type)
+					.filter((type) => ["compaction_end", "agent_start", "tool_execution_end"].includes(type));
+				expect(trace).toEqual(
+					cancelled ? ["compaction_end"] : ["compaction_end", "agent_start", "tool_execution_end"],
+				);
+				expect(notices(harness)).toMatchObject(cancelled ? [] : [{ details: { id, status: "completed" } }]);
+				if (cancelled) expect(harness.getPendingResponseCount()).toBe(2);
+				else expect(getMessageText(getToolResult(harness, "bash"))).toBe("followup\n");
+			} finally {
+				summary.resolve();
+				harness.cleanup();
+				if (log) await unlink(log);
+			}
+		},
+	);
 
 	it("preserves the SDK's own shell operations", async () => {
 		const custom = createBashToolDefinition(".", {

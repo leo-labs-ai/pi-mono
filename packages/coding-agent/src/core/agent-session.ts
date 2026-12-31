@@ -3650,7 +3650,7 @@ export class AgentSession {
 		// Only the stock tool can hand off. Registry refreshes still give later overrides precedence.
 		const stockBash = !this._baseToolsOverride && bash && bash === this._baseToolDefinitions.get("bash");
 		if (start && stockBash && !this._cancelBashTasks) {
-			const tasks = start();
+			const tasks = start(() => this._compactionAbortController && this._getIdleWaitPromise());
 			this._cancelBashTasks = tasks.cancelAll;
 			this._baseToolDefinitions.set("bash", tasks.tool);
 			this._refreshToolRegistry();
